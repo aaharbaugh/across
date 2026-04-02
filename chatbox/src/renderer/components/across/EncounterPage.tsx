@@ -57,7 +57,7 @@ function NarrativeBlock({
 
 export function EncounterPage({ graphId }: EncounterPageProps) {
   const navigate = useNavigate()
-  const { messages, execState, graph, status, error, start, sendMessage, selectChoice } =
+  const { messages, execState, graph, status, error, start, sendMessage, sendChessAnalysis, updateChessFen, selectChoice } =
     useEncounterRunner(graphId)
   const profile = useSettingsStore((s) => s.acrossStudentProfile)
   const isTeacherMode = useSettingsStore((s) => s.isTeacherMode)
@@ -112,7 +112,7 @@ export function EncounterPage({ graphId }: EncounterPageProps) {
 
   const handleChessMove = (fen: string, san: string) => {
     if (!activeChessGame?.analyzeOnMove) return
-    sendMessage(`[chess move: ${san}] Position: ${fen}`)
+    sendChessAnalysis(fen, san)
   }
 
   const lastAssistantIndex = useMemo(() => {
@@ -226,7 +226,7 @@ export function EncounterPage({ graphId }: EncounterPageProps) {
 
         {activeChessGame && (
           <div style={{ width: 380, flexShrink: 0, display: 'flex', flexDirection: 'column', background: '#f3f4f6', borderLeft: '1px solid #e5e7eb' }}>
-            <ChessPanel block={activeChessGame} onMove={handleChessMove} />
+            <ChessPanel block={activeChessGame} onMove={handleChessMove} onPositionChange={updateChessFen} />
           </div>
         )}
       </div>

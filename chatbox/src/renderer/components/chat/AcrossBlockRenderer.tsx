@@ -1,4 +1,5 @@
 import type { BlockDefinition } from '@shared/across/types'
+import { Chessboard } from 'react-chessboard'
 
 // ─── Character color palette ───────────────────────────────────────────────────
 // Consistent colors per speaker — derived from name if no explicit color given
@@ -114,46 +115,16 @@ function ImageBlock({ block }: { block: Extract<BlockDefinition, { type: 'image'
 
 function ChessBoardBlock({ block }: { block: Extract<BlockDefinition, { type: 'chess_board' }> }) {
   const fen = block.fen ?? 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1'
-  // Parse FEN into an 8×8 grid
-  const rows = fen.split(' ')[0].split('/')
-  const board = rows.map((row) => {
-    const cells: string[] = []
-    for (const ch of row) {
-      const n = parseInt(ch, 10)
-      if (!isNaN(n)) {
-        for (let i = 0; i < n; i++) cells.push('')
-      } else {
-        cells.push(ch)
-      }
-    }
-    return cells
-  })
-
-  const pieceSymbols: Record<string, string> = {
-    K: '♔', Q: '♕', R: '♖', B: '♗', N: '♘', P: '♙',
-    k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟',
-  }
-
   return (
     <div style={{ margin: '8px 0' }}>
-      <div style={{ display: 'inline-block', border: '2px solid #374151', borderRadius: 4, overflow: 'hidden' }}>
-        {board.map((row, ri) => (
-          <div key={ri} style={{ display: 'flex' }}>
-            {row.map((piece, ci) => {
-              const light = (ri + ci) % 2 === 0
-              return (
-                <div key={ci} style={{
-                  width: 32, height: 32, display: 'flex', alignItems: 'center', justifyContent: 'center',
-                  background: light ? '#f0d9b5' : '#b58863',
-                  fontSize: 22, lineHeight: 1, userSelect: 'none',
-                  color: piece === piece.toUpperCase() && piece ? '#1a1a1a' : '#4a4a4a',
-                }}>
-                  {piece ? pieceSymbols[piece] ?? piece : ''}
-                </div>
-              )
-            })}
-          </div>
-        ))}
+      <div style={{ width: 240, borderRadius: 4, overflow: 'hidden', boxShadow: '0 2px 8px rgba(0,0,0,0.3)' }}>
+        <Chessboard
+          position={fen}
+          arePiecesDraggable={false}
+          customBoardStyle={{ borderRadius: 4 }}
+          customDarkSquareStyle={{ backgroundColor: '#4a4a8a' }}
+          customLightSquareStyle={{ backgroundColor: '#d4d4f0' }}
+        />
       </div>
       {block.caption && (
         <div style={{ fontSize: 11, color: '#9ca3af', marginTop: 4 }}>{block.caption}</div>
@@ -303,16 +274,7 @@ export function AcrossBlockRenderer({ blocks, onChoice }: AcrossBlockRendererPro
           case 'progress':  return <ProgressBlock key={i} block={block} />
           case 'divider':   return <DividerBlock key={i} />
           case 'dialogue':  return <DialogueBlock key={i} block={block} />
-          case 'chess_game': return (
-            <div key={i} style={{
-              display: 'inline-flex', alignItems: 'center', gap: 6,
-              background: '#1a1a2e', color: '#94a3b8', borderRadius: 6,
-              padding: '6px 12px', fontSize: 12, margin: '4px 0',
-            }}>
-              ♟ <span style={{ color: 'white', fontWeight: 600 }}>Chess board active</span>
-              {block.caption && <span>· {block.caption}</span>}
-            </div>
-          )
+          case 'chess_game': return null // rendered exclusively in the sidebar panel
           default:          return null
         }
       })}

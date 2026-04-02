@@ -13,7 +13,7 @@
  * start      - Entry point. Auto-advances.
  * end        - Encounter complete.
  */
-export type NodeType = 'scene' | 'tool_call' | 'condition' | 'gate' | 'xp' | 'image' | 'start' | 'end'
+export type NodeType = 'scene' | 'tool_call' | 'condition' | 'gate' | 'xp' | 'image' | 'chess_game' | 'start' | 'end'
 
 // ─── Wires ─────────────────────────────────────────────────────────────────────
 
@@ -107,6 +107,14 @@ export interface ImageNode extends BaseNode {
   imageKey: string
 }
 
+export interface ChessGameNode extends BaseNode {
+  type: 'chess_game'
+  fen: string
+  caption?: string
+  analyzeOnMove?: boolean
+  playerColor?: 'w' | 'b'
+}
+
 export type GraphNode =
   | StartNode
   | EndNode
@@ -116,6 +124,7 @@ export type GraphNode =
   | GateNode
   | XPNode
   | ImageNode
+  | ChessGameNode
 
 // ─── Graph ─────────────────────────────────────────────────────────────────────
 
@@ -167,6 +176,7 @@ export type ExecutorAction =
   | { type: 'invoke_tool'; toolName: string; args: Record<string, unknown> }
   | { type: 'award_xp'; amount: number; concept: string }
   | { type: 'show_image'; imageKey: string }
+  | { type: 'show_chess_game'; fen: string; caption?: string; analyzeOnMove?: boolean; playerColor?: 'w' | 'b' }
   | { type: 'complete' }
   | { type: 'stuck'; attempts: number }
 

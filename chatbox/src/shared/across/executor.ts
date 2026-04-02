@@ -139,6 +139,19 @@ function run(graph: Graph, state: ExecutorState, accumulated: ExecutorAction[]):
       if (!wire || wire === 'complete') return done({ ...state, status: 'complete' }, [...accumulated, action, { type: 'complete' }])
       return run(graph, advance(state, wire.targetNodeId), [...accumulated, action])
     }
+
+    case 'chess_game': {
+      // Blocking node — pauses here so the student can interact with the board.
+      // The encounter resumes (following the wire) when the student sends a message.
+      const action: ExecutorAction = {
+        type: 'show_chess_game',
+        fen: node.fen,
+        caption: node.caption,
+        analyzeOnMove: node.analyzeOnMove,
+        playerColor: node.playerColor,
+      }
+      return done(state, [...accumulated, action])
+    }
   }
 }
 

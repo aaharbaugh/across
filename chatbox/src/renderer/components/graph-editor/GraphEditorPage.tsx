@@ -35,7 +35,7 @@ interface GraphSummary {
 
 // Start is auto-placed on new graph (not draggable). Condition removed — use edge conditions instead.
 const CORE_NODE_TYPES   = ['scene', 'gate', 'xp', 'end'] as const
-const ADVANCED_NODE_TYPES = ['tool_call', 'image'] as const
+const ADVANCED_NODE_TYPES = ['tool_call', 'image', 'chess_game'] as const
 const edgeTypes = { condition: ConditionEdge }
 
 const BUILTIN_SCOPE = [

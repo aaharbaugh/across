@@ -2,96 +2,21 @@ import { Chess } from 'chess.js'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Chessboard } from 'react-chessboard'
 import type { BlockDefinition } from '@shared/across/types'
+import type { ChessWorkerRequest, ChessWorkerResponse } from './chessWorker'
 
 // ─── Types ──────────────────────────────────────────────────────────────────────
 
 export interface ChessPanelProps {
   block: Extract<BlockDefinition, { type: 'chess_game' }>
-  /** Called after a valid move — passes the new FEN and the move in SAN notation */
+  /** Called after a valid player move — passes the new FEN and the move in SAN */
   onMove?: (fen: string, san: string) => void
-}
-
-// ─── Minimax engine ─────────────────────────────────────────────────────────────
-
-const PIECE_VALUES: Record<string, number> = {
-  p: 100, n: 320, b: 330, r: 500, q: 900, k: 20000,
-}
-
-function evaluateBoard(game: Chess): number {
-  if (game.isCheckmate()) return game.turn() === 'w' ? -99999 : 99999
-  if (game.isDraw()) return 0
-
-  let score = 0
-  const board = game.board()
-  for (const row of board) {
-    for (const sq of row) {
-      if (!sq) continue
-      const val = PIECE_VALUES[sq.type] ?? 0
-      score += sq.color === 'w' ? val : -val
-    }
-  }
-  return score
-}
-
-function minimax(
-  game: Chess,
-  depth: number,
-  alpha: number,
-  beta: number,
-  maximizing: boolean,
-): number {
-  if (depth === 0 || game.isGameOver()) return evaluateBoard(game)
-
-  const moves = game.moves()
-  if (maximizing) {
-    let best = -Infinity
-    for (const move of moves) {
-      game.move(move)
-      best = Math.max(best, minimax(game, depth - 1, alpha, beta, false))
-      game.undo()
-      alpha = Math.max(alpha, best)
-      if (beta <= alpha) break
-    }
-    return best
-  } else {
-    let best = Infinity
-    for (const move of moves) {
-      game.move(move)
-      best = Math.min(best, minimax(game, depth - 1, alpha, beta, true))
-      game.undo()
-      beta = Math.min(beta, best)
-      if (beta <= alpha) break
-    }
-    return best
-  }
-}
-
-function getBestMove(game: Chess, aiColor: 'w' | 'b', depth = 3): string | null {
-  const moves = game.moves()
-  if (moves.length === 0) return null
-
-  const maximizing = aiColor === 'w'
-  let bestMove: string | null = null
-  let bestScore = maximizing ? -Infinity : Infinity
-
-  // Shuffle for variety at equal evaluations
-  const shuffled = [...moves].sort(() => Math.random() - 0.5)
-
-  for (const move of shuffled) {
-    game.move(move)
-    const score = minimax(game, depth - 1, -Infinity, Infinity, !maximizing)
-    game.undo()
-    if (maximizing ? score > bestScore : score < bestScore) {
-      bestScore = score
-      bestMove = move
-    }
-  }
-  return bestMove
+  /** Called after every position change (player OR AI) — for tracking current board state */
+  onPositionChange?: (fen: string) => void
 }
 
 // ─── Component ──────────────────────────────────────────────────────────────────
 
-export function ChessPanel({ block, onMove }: ChessPanelProps) {
+export function ChessPanel({ block, onMove, onPositionChange }: ChessPanelProps) {
   const gameRef = useRef(new Chess(block.fen))
   const [fen, setFen] = useState(block.fen)
   const [status, setStatus] = useState<string>('')
@@ -100,7 +25,46 @@ export function ChessPanel({ block, onMove }: ChessPanelProps) {
   const playerColor = block.playerColor === 'b' ? 'black' : 'white'
   const aiColor: 'w' | 'b' = playerColor === 'white' ? 'b' : 'w'
 
-  // Re-initialise if the starting position changes
+  // ─── Web worker for off-thread minimax ──────────────────────────────────────
+
+  const workerRef = useRef<Worker | null>(null)
+  // Map from request id → resolve callback, so we can handle concurrent requests
+  const pendingRef = useRef<Map<number, (move: string | null) => void>>(new Map())
+  const requestIdRef = useRef(0)
+
+  useEffect(() => {
+    const worker = new Worker(
+      new URL('./chessWorker.ts', import.meta.url),
+      { type: 'module' },
+    )
+    worker.onmessage = (event: MessageEvent<ChessWorkerResponse>) => {
+      const { id, bestMove } = event.data
+      const resolve = pendingRef.current.get(id)
+      if (resolve) {
+        pendingRef.current.delete(id)
+        resolve(bestMove)
+      }
+    }
+    workerRef.current = worker
+    return () => {
+      worker.terminate()
+      workerRef.current = null
+    }
+  }, [])
+
+  function askWorker(fen: string, aiColor: 'w' | 'b', depth: number): Promise<string | null> {
+    return new Promise((resolve) => {
+      const worker = workerRef.current
+      if (!worker) { resolve(null); return }
+      const id = ++requestIdRef.current
+      pendingRef.current.set(id, resolve)
+      const req: ChessWorkerRequest = { id, fen, aiColor, depth }
+      worker.postMessage(req)
+    })
+  }
+
+  // ─── Re-initialise when starting position changes ───────────────────────────
+
   useEffect(() => {
     gameRef.current = new Chess(block.fen)
     setFen(block.fen)
@@ -123,28 +87,33 @@ export function ChessPanel({ block, onMove }: ChessPanelProps) {
       if (game.turn() !== aiColor) return
 
       setThinking(true)
-      // Defer so the player's move renders first
-      setTimeout(() => {
-        const best = getBestMove(game, aiColor, 3)
+      // Run minimax off-thread — no UI freeze
+      void askWorker(game.fen(), aiColor, 3).then((best) => {
         if (best) {
-          const result = game.move(best)
-          if (result) {
-            const newFen = game.fen()
-            setFen(newFen)
-            setLastMove({ from: result.from, to: result.to })
-            updateStatus(game)
-            onMove?.(newFen, result.san)
+          try {
+            const result = game.move(best)
+            if (result) {
+              const newFen = game.fen()
+              setFen(newFen)
+              setLastMove({ from: result.from, to: result.to })
+              updateStatus(game)
+              onPositionChange?.(newFen)
+              // Do NOT call onMove — only player moves trigger analysis
+            }
+          } catch {
+            // illegal move from worker (shouldn't happen); ignore
           }
         }
         setThinking(false)
-      }, 80)
+      })
     },
-    [aiColor, onMove, updateStatus]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [aiColor, updateStatus, onPositionChange]
   )
 
   const onDrop = useCallback(
-    ({ sourceSquare, targetSquare }: { piece: unknown; sourceSquare: string; targetSquare: string | null }): boolean => {
-      if (!targetSquare || thinking) return false
+    (sourceSquare: string, targetSquare: string): boolean => {
+      if (thinking) return false
       const game = gameRef.current
       if (game.turn() !== (playerColor === 'white' ? 'w' : 'b')) return false
       try {
@@ -154,15 +123,15 @@ export function ChessPanel({ block, onMove }: ChessPanelProps) {
         setFen(newFen)
         setLastMove({ from: sourceSquare, to: targetSquare })
         updateStatus(game)
+        onPositionChange?.(newFen)
         onMove?.(newFen, move.san)
-        // Let the AI respond
         applyAiMove(game)
         return true
       } catch {
         return false
       }
     },
-    [thinking, playerColor, onMove, updateStatus, applyAiMove]
+    [thinking, playerColor, onMove, onPositionChange, updateStatus, applyAiMove]
   )
 
   const handleReset = () => {
@@ -215,15 +184,13 @@ export function ChessPanel({ block, onMove }: ChessPanelProps) {
       <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
         <div style={{ width: '100%', maxWidth: 360, position: 'relative' }}>
           <Chessboard
-            options={{
-              position: fen,
-              onPieceDrop: onDrop,
-              boardOrientation: playerColor,
-              squareStyles: customSquareStyles,
-              boardStyle: { borderRadius: 4, boxShadow: '0 4px 24px rgba(0,0,0,0.5)' },
-              darkSquareStyle: { backgroundColor: '#4a4a8a' },
-              lightSquareStyle: { backgroundColor: '#d4d4f0' },
-            }}
+            position={fen}
+            onPieceDrop={onDrop}
+            boardOrientation={playerColor}
+            customSquareStyles={customSquareStyles}
+            customBoardStyle={{ borderRadius: 4, boxShadow: '0 4px 24px rgba(0,0,0,0.5)' }}
+            customDarkSquareStyle={{ backgroundColor: '#4a4a8a' }}
+            customLightSquareStyle={{ backgroundColor: '#d4d4f0' }}
           />
           {thinking && (
             <div style={{

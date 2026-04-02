@@ -80,6 +80,16 @@ export function serializeToGraph(
       case 'image':
         graphNodes[node.id] = { ...base, type: 'image', imageKey: (d.imageKey as string) ?? '' }
         break
+      case 'chess_game':
+        graphNodes[node.id] = {
+          ...base,
+          type: 'chess_game',
+          fen: (d.fen as string) || 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
+          caption: (d.caption as string) || undefined,
+          analyzeOnMove: (d.analyzeOnMove as boolean) ?? false,
+          playerColor: (d.playerColor as 'w' | 'b') ?? 'w',
+        }
+        break
     }
   }
 
@@ -127,6 +137,8 @@ export function defaultNodeData(type: string): Record<string, unknown> {
       return { amount: 100, concept: '' }
     case 'image':
       return { imageKey: '' }
+    case 'chess_game':
+      return { fen: '', caption: '', analyzeOnMove: false, playerColor: 'w' }
     default:
       return {}
   }

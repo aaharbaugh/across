@@ -13,11 +13,13 @@ import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeTheme, session
 import electronDebug from 'electron-debug'
 import log from 'electron-log/main'
 import { autoUpdater } from 'electron-updater'
+import fs from 'fs'
 import os from 'os'
 import path from 'path'
 // @ts-expect-error - source-map-support doesn't have type definitions
 import * as sourceMapSupport from 'source-map-support'
 import type { ShortcutSetting } from 'src/shared/types'
+import { AppUpdater } from './app-updater'
 import * as analystic from './analystic-node'
 import * as autoLauncher from './autoLauncher'
 import { handleDeepLink } from './deeplinks'
@@ -52,6 +54,10 @@ const knowledgeBaseInitPromise = import('./knowledge-base/index.js')
 if (process.platform === 'win32') {
   app.setAppUserModelId(app.name)
 }
+
+// Limit Chromium disk cache to 100MB to prevent cache corruption errors
+// (block_files.cc CreateMapBlock failures, backend_impl.cc critical error -8)
+app.commandLine.appendSwitch('disk-cache-size', String(100 * 1024 * 1024))
 
 const RESOURCES_PATH = app.isPackaged
   ? path.join(process.resourcesPath, 'assets')
@@ -435,6 +441,19 @@ if (!gotTheLock) {
   app
     .whenReady()
     .then(async () => {
+      // Clear Chromium disk cache if the previous session crashed uncleanly.
+      // The crash flag file is written on launch and removed on clean exit.
+      const crashFlagPath = path.join(app.getPath('userData'), '.cache-crash-flag')
+      const previousSessionCrashed = fs.existsSync(crashFlagPath)
+      fs.writeFileSync(crashFlagPath, '')
+      if (previousSessionCrashed) {
+        log.warn('Previous session may have crashed. Clearing disk cache to prevent corruption errors.')
+        await session.defaultSession.clearCache().catch((e) => log.error('Failed to clear cache:', e))
+      }
+      app.on('before-quit', () => {
+        try { fs.unlinkSync(crashFlagPath) } catch (_) {}
+      })
+
       await knowledgeBaseInitPromise
       await createWindow()
       ensureTray()

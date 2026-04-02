@@ -11,6 +11,7 @@ export const NODE_COLORS: Record<string, string> = {
   end:       '#ef4444',  // red
   tool_call: '#f97316',  // orange — advanced
   image:     '#14b8a6',  // teal — advanced
+  chess_game: '#7c3aed', // violet — interactive chess game
   start:     '#22c55e',  // green — auto-placed
   condition: '#eab308',  // yellow — legacy, not shown in toolbar
 }
@@ -21,8 +22,9 @@ export const NODE_LABELS: Record<string, string> = {
   xp:        'XP',
   end:       'End',
   tool_call: 'Tool Call',
-  image:     'Image',
-  start:     'Start',
+  image:      'Image',
+  chess_game: 'Chess Game',
+  start:      'Start',
   condition: 'Condition',
 }
 
@@ -263,6 +265,29 @@ export function ImageNode({ id, data }: NodeProps) {
   )
 }
 
+export function ChessGameNode({ id, data }: NodeProps) {
+  const { updateNodeData } = useReactFlow()
+  const d = data as { fen?: string; caption?: string; analyzeOnMove?: boolean; playerColor?: 'w' | 'b' }
+  const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1'
+  return (
+    <NodeWrapper type="chess_game">
+      <FieldLabel>Starting FEN</FieldLabel>
+      <FieldHint>Leave blank for the standard starting position.</FieldHint>
+      <input className="nodrag" style={inputStyle} placeholder={START_FEN} value={d.fen ?? ''} onChange={(e) => updateNodeData(id, { fen: e.target.value })} />
+      <FieldLabel>Caption</FieldLabel>
+      <input className="nodrag" style={inputStyle} placeholder="e.g. Analyse the position" value={d.caption ?? ''} onChange={(e) => updateNodeData(id, { caption: e.target.value })} />
+      <FieldLabel>Player color</FieldLabel>
+      <select className="nodrag" style={inputStyle} value={d.playerColor ?? 'w'} onChange={(e) => updateNodeData(id, { playerColor: e.target.value as 'w' | 'b' })}>
+        <option value="w">White</option>
+        <option value="b">Black</option>
+      </select>
+      <FieldLabel>Analyse on move</FieldLabel>
+      <FieldHint>Send position to AI after each student move.</FieldHint>
+      <input className="nodrag" type="checkbox" checked={d.analyzeOnMove ?? false} onChange={(e) => updateNodeData(id, { analyzeOnMove: e.target.checked })} />
+    </NodeWrapper>
+  )
+}
+
 // ─── nodeTypes map ──────────────────────────────────────────────────────────────
 
 export const nodeTypes = {
@@ -271,7 +296,8 @@ export const nodeTypes = {
   condition: ConditionNode,
   gate:      GateNode,
   xp:        XPNode,
-  image:     ImageNode,
-  start:     StartNode,
+  image:      ImageNode,
+  chess_game: ChessGameNode,
+  start:      StartNode,
   end:       EndNode,
 }

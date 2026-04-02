@@ -46,6 +46,8 @@ export function useEncounterRunner(graphId: string) {
   const sceneConversationRef = useRef<Array<{ role: 'user' | 'assistant'; content: string }>>([])
   // Set when a choice was just made — next scene picks up mid-story, no cinematic header
   const choiceContinuationRef = useRef<string | null>(null)
+  // Current chess position — set when a chess_game node is active, updated on every move
+  const chessFenRef = useRef<string | null>(null)
 
   // ─── Load graph ────────────────────────────────────────────────────────────
 
@@ -489,6 +491,14 @@ export function useEncounterRunner(graphId: string) {
 
     const worldCtx = worldContextRef.current
     const worldContextSection = worldCtx ? `\nWorld context:\n${JSON.stringify(worldCtx, null, 2)}` : ''
+    const chessFen = chessFenRef.current
+    const chessSection = chessFen
+      ? [
+          `CHESS CONTEXT: There is an active chess game. Current position (FEN): ${chessFen}`,
+          `If the student's question is about the chess position — moves, tactics, strategy, piece placement — analyze the board directly and answer their specific question.`,
+          `If the question is not about chess, respond normally through the story's voice.`,
+        ].join('\n')
+      : ''
 
     const systemPrompt = [
       `You are the narrator of a living story. The student is exploring or asking a question — do NOT advance the challenge yet.`,
@@ -496,6 +506,7 @@ export function useEncounterRunner(graphId: string) {
       `Keep it brief — 1-3 blocks maximum. Draw them deeper into the scene.`,
       `You respond ONLY with a valid JSON array of content blocks. No text outside the array.`,
       `Available: text, dialogue, info_card, divider.`,
+      chessSection,
       worldContextSection,
     ].filter(Boolean).join('\n')
 
@@ -539,6 +550,85 @@ export function useEncounterRunner(graphId: string) {
       }))
     }
   }
+
+  // ─── Claude: chess move analysis ──────────────────────────────────────────
+  //
+  // Called whenever the student makes a move with analyzeOnMove enabled.
+  // Runs independently of encounter status — never blocks or advances the executor.
+
+  async function callClaudeForChessAnalysis(san: string, fen: string) {
+    // Compute first, then add one message — no placeholder-to-patch lifecycle
+    // that leaves a ghost box behind.
+
+    let model: Awaited<ReturnType<typeof getModel_>> | null = null
+    try { model = await getModel_() } catch { /* fall through */ }
+
+    if (!model) {
+      addMessage({
+        role: 'assistant',
+        parts: [{ kind: 'block', block: { type: 'text', content: `Interesting move — ${san}.` } }],
+        streaming: false,
+      })
+      return
+    }
+
+    const worldContextSection = graph?.narratorContext?.trim()
+      ? `THE WORLD:\n${graph.narratorContext.trim()}`
+      : ''
+
+    const systemPrompt = [
+      `You are a chess tutor embedded in a living story. The student just played ${san}.`,
+      `The current position in FEN notation: ${fen}`,
+      `Give a brief, in-character commentary on the move — tactics, strategy, or narrative flavour. 2-4 sentences max.`,
+      `Respond ONLY with a valid JSON array of blocks. Use ONLY "text" or "dialogue" types — never info_card.`,
+      `Example: [{"type":"dialogue","speaker":"Fischer","text":"Good instincts."},{"type":"text","content":"The knight eyes d5."}]`,
+      worldContextSection,
+    ].filter(Boolean).join('\n')
+
+    try {
+      const result = await model.chat(
+        [
+          ...(model.isSupportSystemMessage?.() !== false
+            ? [{ role: 'system' as const, content: systemPrompt }]
+            : [{ role: 'user' as const, content: systemPrompt }]),
+          { role: 'user' as const, content: `I played ${san}. FEN: ${fen}` },
+        ],
+        {}
+      )
+      const blocks = parseBlocks(extractText(result), `Interesting move — ${san}.`)
+      addMessage({
+        role: 'assistant',
+        parts: blocks.map((b) => ({ kind: 'block' as const, block: b })),
+        streaming: false,
+      })
+    } catch (err) {
+      console.error('[Across] chess analysis error:', err)
+      addMessage({
+        role: 'assistant',
+        parts: [{ kind: 'block', block: { type: 'text', content: `Interesting move — ${san}.` } }],
+        streaming: false,
+      })
+    }
+  }
+
+  // Keep a ref so sendChessAnalysis always calls the latest version of
+  // callClaudeForChessAnalysis without going stale between renders.
+  const chessAnalysisRef = useRef(callClaudeForChessAnalysis)
+  chessAnalysisRef.current = callClaudeForChessAnalysis
+
+  const sendChessAnalysis = useCallback(
+    (fen: string, san: string) => {
+      chessFenRef.current = fen  // keep position up to date after each player move
+      void chessAnalysisRef.current(san, fen)
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [] // stable forever — refs don't need deps
+  )
+
+  /** Called by ChessPanel whenever the position changes (player OR AI move). */
+  const updateChessFen = useCallback((fen: string) => {
+    chessFenRef.current = fen
+  }, [])
 
   // ─── Claude: gate reaction ─────────────────────────────────────────────────
   //
@@ -695,7 +785,7 @@ export function useEncounterRunner(graphId: string) {
   // ─── Process executor actions ───────────────────────────────────────────────
 
   const processActions = useCallback(
-    async (actions: ExecutorAction[], state: ExecutorState): Promise<ExecutorState> => {
+    async (actions: ExecutorAction[], state: ExecutorState, depth = 0): Promise<ExecutorState> => {
       let currentState = state
 
       for (const action of actions) {
@@ -704,6 +794,27 @@ export function useEncounterRunner(graphId: string) {
           case 'show_image': {
             pendingBlocksRef.current.push({ type: 'image', imageKey: action.imageKey })
             break
+          }
+
+          case 'show_chess_game': {
+            // Track the starting position so exploration prompts are chess-aware
+            chessFenRef.current = action.fen
+            // Flush any preceding blocks first, then add the chess_game block
+            pendingBlocksRef.current.push({
+              type: 'chess_game',
+              fen: action.fen,
+              caption: action.caption,
+              analyzeOnMove: action.analyzeOnMove,
+              playerColor: action.playerColor,
+            })
+            addMessage({
+              role: 'assistant',
+              parts: pendingBlocksRef.current.map((b) => ({ kind: 'block' as const, block: b })),
+              streaming: false,
+            })
+            pendingBlocksRef.current = []
+            setStatus('awaiting_input')
+            return currentState  // pause — resume when student sends a message
           }
 
           case 'generate_scene': {
@@ -780,7 +891,6 @@ export function useEncounterRunner(graphId: string) {
           }
 
           case 'complete': {
-            // Flush any pending blocks
             if (pendingBlocksRef.current.length > 0) {
               addMessage({
                 role: 'assistant',
@@ -789,10 +899,8 @@ export function useEncounterRunner(graphId: string) {
               })
               pendingBlocksRef.current = []
             }
-            // Transition beat — world continues, new challenge emerges
             await callClaudeForContinuation(currentState)
-            // Reset executor to start — preserve XP/concepts, restart graph cycle
-            if (graph) {
+            if (graph && depth === 0) {
               const resetState: ExecutorState = {
                 ...createInitialState(graph),
                 variables: currentState.variables,
@@ -800,17 +908,15 @@ export function useEncounterRunner(graphId: string) {
                 conceptsLearned: currentState.conceptsLearned,
               }
               const nextCycle = step(graph, resetState)
-              currentState = await processActions(nextCycle.actions, nextCycle.state)
+              currentState = await processActions(nextCycle.actions, nextCycle.state, depth + 1)
             }
             setStatus('awaiting_input')
             return currentState
           }
 
           case 'stuck': {
-            // World reacts — open a new thread rather than ending
             await callClaudeForContinuation(currentState, true)
-            // Reset executor so the student gets a fresh challenge
-            if (graph) {
+            if (graph && depth === 0) {
               const resetState: ExecutorState = {
                 ...createInitialState(graph),
                 variables: currentState.variables,
@@ -818,7 +924,7 @@ export function useEncounterRunner(graphId: string) {
                 conceptsLearned: currentState.conceptsLearned,
               }
               const nextCycle = step(graph, resetState)
-              currentState = await processActions(nextCycle.actions, nextCycle.state)
+              currentState = await processActions(nextCycle.actions, nextCycle.state, depth + 1)
             }
             setStatus('awaiting_input')
             return currentState
@@ -1060,6 +1166,8 @@ export function useEncounterRunner(graphId: string) {
     error,
     start,
     sendMessage,
+    sendChessAnalysis,
+    updateChessFen,
     selectChoice,
   }
 }
