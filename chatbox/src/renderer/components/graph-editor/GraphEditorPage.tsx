@@ -25,6 +25,7 @@ import { ConditionEdge } from './ConditionEdge'
 import { type DeclaredVariable, DeclaredVarsContext } from './context'
 import { NODE_COLORS, NODE_LABELS, nodeTypes } from './NodeTypes'
 import { defaultNodeData, deserializeToFlow, serializeToGraph } from './serializer'
+import { graphsApi } from '@/across/api'
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
 
@@ -322,7 +323,7 @@ function GraphEditorInner() {
         characters.filter(c => c.name.trim()).map(c => ({ name: c.name.trim(), voice: c.voice.trim() }))
       )
       const flowState = { ...toObject(), declaredVariables: declaredVars, narratorContext, characters, genHistory }
-      const result = await window.electronAPI.invoke('across:graphs:save', {
+      const result = await graphsApi.save({
         id: graphId,
         name: graphName,
         characterId,
@@ -339,7 +340,7 @@ function GraphEditorInner() {
 
   const handleOpenList = useCallback(async () => {
     try {
-      setSavedGraphs(await window.electronAPI.invoke('across:graphs:list'))
+      setSavedGraphs(await graphsApi.list())
       setShowList(true)
     } catch (err) {
       setStatus(`Error loading list: ${err instanceof Error ? err.message : String(err)}`)
@@ -348,7 +349,7 @@ function GraphEditorInner() {
 
   const handleLoad = useCallback(async (id: string) => {
     try {
-      const record = await window.electronAPI.invoke('across:graphs:get', id)
+      const record = await graphsApi.get(id)
       if (!record) return
       const flow = JSON.parse(record.flowJson)
       // Sanitize: ensure every node has a valid position (old saves may lack it)
@@ -391,7 +392,7 @@ function GraphEditorInner() {
 
   const handleDelete = useCallback(async (id: string) => {
     try {
-      await window.electronAPI.invoke('across:graphs:delete', id)
+      await graphsApi.delete(id)
       setSavedGraphs((gs) => gs.filter((g) => g.id !== id))
       if (graphId === id) handleNew()
     } catch (err) {
@@ -407,7 +408,7 @@ function GraphEditorInner() {
 
   // Auto-load most recently edited graph on mount
   useEffect(() => {
-    window.electronAPI.invoke('across:graphs:list').then((graphs: GraphSummary[]) => {
+    graphsApi.list().then((graphs) => {
       if (graphs.length > 0) handleLoad(graphs[0].id)
     }).catch(() => {})
   // eslint-disable-next-line react-hooks/exhaustive-deps
