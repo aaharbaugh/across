@@ -8,6 +8,7 @@ import {
 } from '@tabler/icons-react'
 import { useNavigate } from '@tanstack/react-router'
 import clsx from 'clsx'
+import { graphsApi } from '@/across/api'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ScalableIcon } from './components/common/ScalableIcon'
 import ThemeSwitchButton from './components/dev/ThemeSwitchButton'
@@ -34,9 +35,8 @@ function LessonsList({ onNavigate }: { onNavigate: () => void }) {
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
-    window.electronAPI
-      .invoke('across:graphs:list')
-      .then((list: GraphSummary[]) => setLessons(list ?? []))
+    graphsApi.list()
+      .then((list) => setLessons(list ?? []))
       .catch(() => setLessons([]))
       .finally(() => setLoading(false))
   }, [])
