@@ -67,13 +67,13 @@ export function serializeToGraph(
           passCondition: (d.passCondition as string) ?? 'false',
           rubric: (d.rubric as string) || undefined,
           maxAttempts: (d.maxAttempts as number) || undefined,
+          conceptTag: (d.conceptTag as string) || undefined,
         }
         break
       case 'xp':
         graphNodes[node.id] = {
           ...base,
           type: 'xp',
-          amount: (d.amount as number) ?? 0,
           concept: (d.concept as string) ?? '',
         }
         break
@@ -108,12 +108,19 @@ export function deserializeToFlow(
   rawNodes: Array<{ id: string; type: string; position: { x: number; y: number }; data: Record<string, unknown> }>,
   rawEdges: Array<{ id: string; source: string; target: string; data?: Record<string, unknown> }>
 ): { nodes: Node[]; edges: Edge[] } {
-  const nodes: Node[] = rawNodes.map((n, i) => ({
-    id: n.id,
-    type: n.type,
-    position: n.position ?? { x: 200, y: 80 + i * 160 },
-    data: n.data ?? {},
-  }))
+  const nodes: Node[] = rawNodes.map((n, i) => {
+    let data = n.data ?? {}
+    // tool_call toolArgs may arrive as an object from the generator — normalise to string
+    if (n.type === 'tool_call' && typeof data.toolArgs === 'object' && data.toolArgs !== null) {
+      data = { ...data, toolArgs: JSON.stringify(data.toolArgs, null, 2) }
+    }
+    return {
+      id: n.id,
+      type: n.type,
+      position: n.position ?? { x: 200, y: 80 + i * 160 },
+      data,
+    }
+  })
   const edges: Edge[] = rawEdges.map((e) => ({
     id: e.id,
     source: e.source,
@@ -134,7 +141,7 @@ export function defaultNodeData(type: string): Record<string, unknown> {
     case 'gate':
       return { passCondition: '', maxAttempts: 3 }
     case 'xp':
-      return { amount: 100, concept: '' }
+      return { concept: '' }
     case 'image':
       return { imageKey: '' }
     case 'chess_game':

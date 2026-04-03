@@ -166,13 +166,22 @@ export function EncounterPage({ graphId }: EncounterPageProps) {
           {studentName}
         </button>
 
-        {execState && execState.xp > 0 && (
-          <div style={{
-            background: '#fef3c7', color: '#92400e',
-            borderRadius: 20, padding: '3px 10px', fontSize: 11, fontWeight: 700,
-            border: '1px solid #fcd34d',
-          }}>
-            {execState.xp} XP
+        {execState && execState.conceptsLearned.length > 0 && (
+          <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', maxWidth: 300 }}>
+            {execState.conceptsLearned.filter(Boolean).map((concept, i) => (
+              <div
+                key={i}
+                title={concept}
+                style={{
+                  background: '#ede9fe', color: '#5b21b6',
+                  borderRadius: 20, padding: '2px 8px', fontSize: 10, fontWeight: 600,
+                  border: '1px solid #c4b5fd',
+                  maxWidth: 120, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                }}
+              >
+                {concept}
+              </div>
+            ))}
           </div>
         )}
 

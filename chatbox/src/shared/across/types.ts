@@ -93,11 +93,17 @@ export interface GateNode extends BaseNode {
    */
   rubric?: string
   maxAttempts?: number
+  /**
+   * If set, marks this concept as demonstrated when the gate passes.
+   * The concept is added to state.conceptsLearned automatically — no separate
+   * Concept node needed for simple linear graphs.
+   */
+  conceptTag?: string
 }
 
+/** Marks a concept as demonstrated. Auto-advances. */
 export interface XPNode extends BaseNode {
   type: 'xp'
-  amount: number
   concept: string
 }
 
@@ -174,7 +180,7 @@ export type ExecutorAction =
       attempts: number
     }
   | { type: 'invoke_tool'; toolName: string; args: Record<string, unknown> }
-  | { type: 'award_xp'; amount: number; concept: string }
+  | { type: 'mark_concept'; concept: string }
   | { type: 'show_image'; imageKey: string }
   | { type: 'show_chess_game'; fen: string; caption?: string; analyzeOnMove?: boolean; playerColor?: 'w' | 'b' }
   | { type: 'complete' }

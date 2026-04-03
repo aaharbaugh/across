@@ -104,9 +104,15 @@ function run(graph: Graph, state: ExecutorState, accumulated: ExecutorAction[]):
     case 'gate': {
       const passes = evaluateCondition(node.passCondition, toScope(state))
       if (passes) {
-        const wire = resolveWire(node.wires, toScope(state))
-        if (!wire || wire === 'complete') return done({ ...state, attempts: 0, status: 'complete' }, [...accumulated, { type: 'complete' }])
-        return run(graph, advance({ ...state, attempts: 0 }, wire.targetNodeId), accumulated)
+        const passActions: ExecutorAction[] = node.conceptTag
+          ? [{ type: 'mark_concept', concept: node.conceptTag }]
+          : []
+        const passState: ExecutorState = node.conceptTag
+          ? { ...state, attempts: 0, conceptsLearned: [...state.conceptsLearned, node.conceptTag] }
+          : { ...state, attempts: 0 }
+        const wire = resolveWire(node.wires, toScope(passState))
+        if (!wire || wire === 'complete') return done({ ...passState, status: 'complete' }, [...accumulated, ...passActions, { type: 'complete' }])
+        return run(graph, advance(passState, wire.targetNodeId), [...accumulated, ...passActions])
       }
       const attempts = state.attempts + 1
       const maxAttempts = node.maxAttempts ?? Infinity
@@ -124,10 +130,9 @@ function run(graph: Graph, state: ExecutorState, accumulated: ExecutorAction[]):
     case 'xp': {
       const nextState: ExecutorState = {
         ...state,
-        xp: state.xp + node.amount,
         conceptsLearned: [...state.conceptsLearned, node.concept],
       }
-      const action: ExecutorAction = { type: 'award_xp', amount: node.amount, concept: node.concept }
+      const action: ExecutorAction = { type: 'mark_concept', concept: node.concept }
       const wire = resolveWire(node.wires, toScope(nextState))
       if (!wire || wire === 'complete') return done({ ...nextState, status: 'complete' }, [...accumulated, action, { type: 'complete' }])
       return run(graph, advance(nextState, wire.targetNodeId), [...accumulated, action])

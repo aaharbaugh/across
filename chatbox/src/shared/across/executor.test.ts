@@ -50,7 +50,7 @@ const gateGraph: Graph = {
       maxAttempts: 3,
       wires: [{ id: 'w2', targetNodeId: 'reward' }],
     },
-    reward: { id: 'reward', type: 'xp', amount: 100, concept: 'tactics', wires: [{ id: 'w3', targetNodeId: 'end' }] },
+    reward: { id: 'reward', type: 'xp', concept: 'tactics', wires: [{ id: 'w3', targetNodeId: 'end' }] },
     end: { id: 'end', type: 'end', wires: [] },
   },
 }
@@ -116,7 +116,7 @@ const fischerGraph: Graph = {
       ],
     },
     reward: {
-      id: 'reward', type: 'xp', amount: 200, concept: 'tactical calculation',
+      id: 'reward', type: 'xp', concept: 'tactical calculation',
       wires: [{ id: 'w-reward', targetNodeId: 'outro' }],
     },
     outro: {
@@ -194,12 +194,11 @@ describe('gate node', () => {
     expect(result.state.status).toBe('stuck')
   })
 
-  it('passes gate when condition is true and awards xp', () => {
+  it('passes gate when condition is true and marks concept', () => {
     const state = stateAt('gate', { variables: { passed: true } })
     const result = step(gateGraph, state)
 
-    expect(result.actions.map((a) => a.type)).toEqual(['award_xp', 'complete'])
-    expect(result.state.xp).toBe(100)
+    expect(result.actions.map((a) => a.type)).toEqual(['mark_concept', 'complete'])
     expect(result.state.conceptsLearned).toContain('tactics')
   })
 
@@ -207,7 +206,7 @@ describe('gate node', () => {
     const state = stateAt('gate', { attempts: 2 })
     const result = resume(gateGraph, state, { variables: { passed: true } })
     expect(result.state.attempts).toBe(0)
-    expect(result.state.xp).toBe(100)
+    expect(result.state.conceptsLearned).toContain('tactics')
   })
 })
 
@@ -280,13 +279,12 @@ describe('full Fischer encounter', () => {
     expect(result.state.attempts).toBe(1)
   })
 
-  it('gate passes when explained → xp + outro scene (blocks), then complete on resume', () => {
+  it('gate passes when explained → concept marked + outro scene (blocks), then complete on resume', () => {
     const state = stateAt('gate', { variables: { name: 'Aaron', explained: true } })
     const result = step(fischerGraph, state)
 
-    // gate passes → xp auto-advances → outro scene blocks
-    expect(result.actions.map((a) => a.type)).toEqual(['award_xp', 'generate_scene'])
-    expect(result.state.xp).toBe(200)
+    // gate passes → concept node auto-advances → outro scene blocks
+    expect(result.actions.map((a) => a.type)).toEqual(['mark_concept', 'generate_scene'])
     expect(result.state.conceptsLearned).toContain('tactical calculation')
     expect(result.state.status).toBe('awaiting_input')
 
@@ -320,10 +318,10 @@ describe('full Fischer encounter', () => {
     expect(result.state.currentNodeId).toBe('chess')
     state = result.state
 
-    // 5. Tool returns, student explained correctly → gate passes → xp → outro scene (blocks)
+    // 5. Tool returns, student explained correctly → gate passes → concept marked → outro scene (blocks)
     result = resume(fischerGraph, state, { variables: { explained: true } })
     expect(result.state.status).toBe('awaiting_input')
-    expect(result.state.xp).toBe(200)
+    expect(result.state.conceptsLearned).toContain('tactical calculation')
 
     // 6. Student acknowledges outro → complete
     result = resume(fischerGraph, result.state)

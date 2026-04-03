@@ -872,21 +872,13 @@ export function useEncounterRunner(graphId: string) {
             return currentState
           }
 
-          case 'award_xp': {
-            pendingBlocksRef.current.push(
-              {
-                type: 'info_card',
-                title: `+${action.amount} XP — ${action.concept}`,
-                body: 'Concept mastered!',
-                variant: 'success',
-              },
-              {
-                type: 'progress',
-                label: 'Total XP',
-                current: currentState.xp,
-                max: Math.max(currentState.xp + 100, 500),
-              }
-            )
+          case 'mark_concept': {
+            pendingBlocksRef.current.push({
+              type: 'info_card',
+              title: `Concept demonstrated: ${action.concept}`,
+              body: '',
+              variant: 'success',
+            })
             break
           }
 

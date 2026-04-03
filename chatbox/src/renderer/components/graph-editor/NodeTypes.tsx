@@ -1,5 +1,6 @@
 import { Handle, Position, useReactFlow, type NodeProps } from '@xyflow/react'
 import { useContext } from 'react'
+import { Chessboard } from 'react-chessboard'
 import { DeclaredVarsContext } from './context'
 
 // ─── Color palette ─────────────────────────────────────────────────────────────
@@ -7,7 +8,7 @@ import { DeclaredVarsContext } from './context'
 export const NODE_COLORS: Record<string, string> = {
   scene:     '#0ea5e9',  // sky blue — primary content node
   gate:      '#ec4899',  // pink — waits for student input, evaluates pass condition
-  xp:        '#f59e0b',  // amber
+  xp:        '#8b5cf6',  // violet — concept milestone
   end:       '#ef4444',  // red
   tool_call: '#f97316',  // orange — advanced
   image:     '#14b8a6',  // teal — advanced
@@ -19,7 +20,7 @@ export const NODE_COLORS: Record<string, string> = {
 export const NODE_LABELS: Record<string, string> = {
   scene:     'Scene',
   gate:      'Gate',
-  xp:        'XP',
+  xp:        'Concept',
   end:       'End',
   tool_call: 'Tool Call',
   image:      'Image',
@@ -34,22 +35,24 @@ function NodeWrapper({
   type,
   hasTarget = true,
   hasSource = true,
+  error = false,
   children,
 }: {
   type: string
   hasTarget?: boolean
   hasSource?: boolean
+  error?: boolean
   children?: React.ReactNode
 }) {
   const color = NODE_COLORS[type] ?? '#6b7280'
   return (
     <div style={{
       background: 'white',
-      border: `2px solid ${color}`,
+      border: `2px solid ${error ? '#ef4444' : color}`,
       borderRadius: 8,
       minWidth: 240,
       maxWidth: 300,
-      boxShadow: '0 2px 10px rgba(0,0,0,0.12)',
+      boxShadow: error ? '0 2px 10px rgba(239,68,68,0.25)' : '0 2px 10px rgba(0,0,0,0.12)',
       fontFamily: 'system-ui, sans-serif',
       fontSize: 12,
     }}>
@@ -60,8 +63,9 @@ function NodeWrapper({
           style={{ background: color, width: 14, height: 14, top: -7, border: '2px solid white', boxShadow: '0 1px 4px rgba(0,0,0,0.2)' }}
         />
       )}
-      <div style={{ background: color, color: 'white', padding: '4px 10px', borderRadius: '6px 6px 0 0', fontWeight: 700, fontSize: 10, letterSpacing: '0.05em', textTransform: 'uppercase' }}>
+      <div style={{ background: color, color: 'white', padding: '4px 10px', borderRadius: '6px 6px 0 0', fontWeight: 700, fontSize: 10, letterSpacing: '0.05em', textTransform: 'uppercase', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
         {NODE_LABELS[type] ?? type}
+        {error && <span style={{ fontSize: 12, opacity: 0.9 }} title="Required field is empty">⚠</span>}
       </div>
       {children && (
         <div style={{ padding: '8px 10px', display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -145,7 +149,7 @@ export function SceneNode({ id, data }: NodeProps) {
   const { updateNodeData } = useReactFlow()
   const d = data as { prompt?: string }
   return (
-    <NodeWrapper type="scene">
+    <NodeWrapper type="scene" error={!d.prompt?.trim()}>
       <FieldLabel>Scene prompt</FieldLabel>
       <FieldHint>Describe the challenge. Claude returns rich content blocks — text, chess boards, choices, etc. Use {'{{variable}}'} to interpolate state.</FieldHint>
       <textarea
@@ -159,48 +163,191 @@ export function SceneNode({ id, data }: NodeProps) {
   )
 }
 
-const REGISTERED_TOOLS: Array<{ name: string; hint: string; defaultArgs: string }> = [
+// ─── Tool catalogue ─────────────────────────────────────────────────────────────
+
+interface ToolInput {
+  key: string
+  label: string
+  type: 'text' | 'select'
+  options?: string[]
+  defaultValue?: string
+  placeholder?: string
+}
+
+interface ToolOutput {
+  key: string
+  type: 'string' | 'number' | 'string[]' | 'boolean'
+  example: string
+  description: string
+}
+
+interface ToolDefinition {
+  name: string
+  label: string
+  description: string
+  inputs: ToolInput[]
+  outputs: ToolOutput[]
+  defaultArgs: Record<string, string>
+}
+
+const TOOL_CATALOGUE: ToolDefinition[] = [
   {
     name: 'lichess_daily_puzzle',
-    hint: 'Sets: puzzleFen, puzzleId, puzzleRating, puzzleThemes',
-    defaultArgs: '{}',
+    label: "Lichess · Daily Puzzle",
+    description: "Fetches today's Lichess puzzle — no inputs needed.",
+    inputs: [],
+    outputs: [
+      { key: 'puzzleFen',      type: 'string',   example: '"rnbqkb1r/pp2pppp/3p1n2/8/3NP3/8/PPP2PPP/RNBQKB1R w KQkq - 0 6"', description: 'FEN at puzzle start ply' },
+      { key: 'puzzleId',       type: 'string',   example: '"pCnFb"',                                  description: 'Lichess puzzle identifier' },
+      { key: 'puzzleRating',   type: 'number',   example: '1450',                                     description: 'Puzzle difficulty rating' },
+      { key: 'puzzleThemes',   type: 'string[]', example: '["fork", "short"]',                        description: 'Tactical theme tags' },
+      { key: 'puzzleSolution', type: 'string[]', example: '["e2e4", "d7d5", "e4d5"]',                 description: 'Solution moves in UCI' },
+    ],
+    defaultArgs: {},
   },
   {
     name: 'lichess_puzzle_by_theme',
-    hint: 'Sets: puzzleFen, puzzleId, puzzleRating, puzzleThemes',
-    defaultArgs: '{ "theme": "fork", "difficulty": "normal" }',
+    label: 'Lichess · Puzzle by Theme',
+    description: 'Fetches a puzzle filtered by tactical theme and difficulty.',
+    inputs: [
+      {
+        key: 'theme', label: 'Theme', type: 'select',
+        options: ['fork', 'pin', 'skewer', 'discoveredAttack', 'mateIn1', 'mateIn2', 'endgame', 'opening', 'middlegame', 'sacrifice'],
+        defaultValue: 'fork',
+      },
+      {
+        key: 'difficulty', label: 'Difficulty', type: 'select',
+        options: ['easiest', 'easier', 'normal', 'harder', 'hardest'],
+        defaultValue: 'normal',
+      },
+    ],
+    outputs: [
+      { key: 'puzzleFen',      type: 'string',   example: '"r1bqkb1r/pppp1ppp/2n2n2/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4"', description: 'FEN at puzzle start ply' },
+      { key: 'puzzleId',       type: 'string',   example: '"aAbBc"',                                  description: 'Lichess puzzle identifier' },
+      { key: 'puzzleRating',   type: 'number',   example: '1320',                                     description: 'Puzzle difficulty rating' },
+      { key: 'puzzleThemes',   type: 'string[]', example: '["fork", "middlegame"]',                   description: 'Tactical theme tags' },
+      { key: 'puzzleSolution', type: 'string[]', example: '["d1h5", "g8f6", "h5f7"]',                 description: 'Solution moves in UCI' },
+    ],
+    defaultArgs: { theme: 'fork', difficulty: 'normal' },
   },
   {
     name: 'lichess_cloud_eval',
-    hint: 'Sets: evalScore, evalDepth, evalBestMove — needs args.fen',
-    defaultArgs: '{ "fen": "{{puzzleFen}}" }',
+    label: 'Lichess · Position Evaluation',
+    description: 'Stockfish evaluation via Lichess cloud. Pass any FEN — use {{puzzleFen}} to evaluate the active puzzle.',
+    inputs: [
+      {
+        key: 'fen', label: 'FEN', type: 'text',
+        placeholder: '{{puzzleFen}}',
+        defaultValue: '{{puzzleFen}}',
+      },
+    ],
+    outputs: [
+      { key: 'evalScore',    type: 'string', example: '"+1.20" | "M3"', description: 'Centipawn score or mate-in-N' },
+      { key: 'evalDepth',    type: 'number', example: '22',             description: 'Search depth reached' },
+      { key: 'evalBestMove', type: 'string', example: '"e2e4"',         description: 'Best move in UCI notation' },
+    ],
+    defaultArgs: { fen: '{{puzzleFen}}' },
   },
 ]
 
 export function ToolCallNode({ id, data }: NodeProps) {
   const { updateNodeData } = useReactFlow()
-  const d = data as { toolName?: string; toolArgs?: string }
-  const meta = REGISTERED_TOOLS.find((t) => t.name === d.toolName)
+  const raw = data as { toolName?: string; toolArgs?: string | Record<string, unknown> }
+
+  // Normalise toolArgs to a parsed object for field-level editing
+  const parsedArgs: Record<string, string> = (() => {
+    if (!raw.toolArgs) return {}
+    if (typeof raw.toolArgs === 'object') return raw.toolArgs as Record<string, string>
+    try { return JSON.parse(raw.toolArgs) as Record<string, string> } catch { return {} }
+  })()
+
+  const tool = TOOL_CATALOGUE.find((t) => t.name === raw.toolName)
+
+  const setArg = (key: string, value: string) => {
+    const next = { ...parsedArgs, [key]: value }
+    updateNodeData(id, { toolArgs: JSON.stringify(next) })
+  }
+
+  const selectTool = (name: string) => {
+    const def = TOOL_CATALOGUE.find((t) => t.name === name)
+    updateNodeData(id, { toolName: name, toolArgs: JSON.stringify(def?.defaultArgs ?? {}) })
+  }
+
   return (
-    <NodeWrapper type="tool_call">
-      <FieldLabel>Tool</FieldLabel>
+    <NodeWrapper type="tool_call" error={!raw.toolName}>
+
+      {/* Tool selector */}
+      <FieldLabel>API / Tool</FieldLabel>
       <select
         className="nodrag"
         style={{ ...inputStyle, cursor: 'pointer' }}
-        value={d.toolName ?? ''}
-        onChange={(e) => {
-          const t = REGISTERED_TOOLS.find((x) => x.name === e.target.value)
-          updateNodeData(id, { toolName: e.target.value, toolArgs: t?.defaultArgs ?? '{}' })
-        }}
+        value={raw.toolName ?? ''}
+        onChange={(e) => selectTool(e.target.value)}
       >
         <option value="">— select a tool —</option>
-        {REGISTERED_TOOLS.map((t) => (
-          <option key={t.name} value={t.name}>{t.name}</option>
+        {TOOL_CATALOGUE.map((t) => (
+          <option key={t.name} value={t.name}>{t.label}</option>
         ))}
       </select>
-      {meta && <FieldHint>{meta.hint}</FieldHint>}
-      <FieldLabel>Args (JSON)</FieldLabel>
-      <textarea className="nodrag nowheel" style={codeStyle} placeholder='{}' value={d.toolArgs ?? '{}'} onChange={(e) => updateNodeData(id, { toolArgs: e.target.value })} />
+
+      {tool && (
+        <>
+          <FieldHint>{tool.description}</FieldHint>
+
+          {/* Inputs */}
+          {tool.inputs.length > 0 && (
+            <>
+              <FieldLabel>Inputs</FieldLabel>
+              {tool.inputs.map((input) =>
+                input.type === 'select' ? (
+                  <div key={input.key} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <span style={{ fontSize: 10, color: '#6b7280', minWidth: 60 }}>{input.label}</span>
+                    <select
+                      className="nodrag"
+                      style={{ ...inputStyle, flex: 1, cursor: 'pointer' }}
+                      value={parsedArgs[input.key] ?? input.defaultValue ?? ''}
+                      onChange={(e) => setArg(input.key, e.target.value)}
+                    >
+                      {input.options?.map((o) => <option key={o} value={o}>{o}</option>)}
+                    </select>
+                  </div>
+                ) : (
+                  <div key={input.key} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <span style={{ fontSize: 10, color: '#6b7280', minWidth: 60 }}>{input.label}</span>
+                    <input
+                      className="nodrag"
+                      style={{ ...inputStyle, flex: 1, fontFamily: 'monospace' }}
+                      placeholder={input.placeholder}
+                      value={parsedArgs[input.key] ?? input.defaultValue ?? ''}
+                      onChange={(e) => setArg(input.key, e.target.value)}
+                    />
+                  </div>
+                )
+              )}
+            </>
+          )}
+
+          {/* Outputs */}
+          <FieldLabel>Outputs → state variables</FieldLabel>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+            {tool.outputs.map((out) => (
+              <div key={out.key} style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+                <div style={{ display: 'flex', gap: 6, alignItems: 'baseline' }}>
+                  <code style={{ fontSize: 10, background: '#f3f4f6', borderRadius: 2, padding: '1px 4px', fontFamily: 'monospace', color: '#374151', flexShrink: 0 }}>
+                    {out.key}
+                  </code>
+                  <span style={{ fontSize: 9, color: '#a78bfa', fontFamily: 'monospace', flexShrink: 0 }}>{out.type}</span>
+                  <span style={{ fontSize: 10, color: '#9ca3af' }}>{out.description}</span>
+                </div>
+                <div style={{ fontSize: 9, color: '#d1d5db', fontFamily: 'monospace', paddingLeft: 4 }}>
+                  e.g. {out.example}
+                </div>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+
     </NodeWrapper>
   )
 }
@@ -218,9 +365,9 @@ export function ConditionNode(_props: NodeProps) {
 export function GateNode({ id, data }: NodeProps) {
   const { updateNodeData } = useReactFlow()
   const vars = useContext(DeclaredVarsContext)
-  const d = data as { passCondition?: string; rubric?: string; maxAttempts?: number }
+  const d = data as { passCondition?: string; rubric?: string; maxAttempts?: number; conceptTag?: string }
   return (
-    <NodeWrapper type="gate">
+    <NodeWrapper type="gate" error={!d.rubric?.trim()}>
       <FieldLabel>Rubric</FieldLabel>
       <FieldHint>What the student must demonstrate — evaluated blindly, never shown to the narrative AI.</FieldHint>
       <textarea
@@ -234,6 +381,9 @@ export function GateNode({ id, data }: NodeProps) {
       <FieldHint>JS expression. Rubric injects: eval_confidence · eval_accuracy · eval_creativity · eval_reasoning</FieldHint>
       <textarea className="nodrag nowheel" style={codeStyle} placeholder="variables.eval_accuracy > 0.7" value={d.passCondition ?? ''} onChange={(e) => updateNodeData(id, { passCondition: e.target.value })} />
       <ScopeHint vars={vars} />
+      <FieldLabel>Concept tag <span style={{ fontWeight: 400, textTransform: 'none', letterSpacing: 0 }}>(optional)</span></FieldLabel>
+      <FieldHint>Mark this concept as demonstrated when the gate passes — no separate Concept node needed.</FieldHint>
+      <input className="nodrag" style={inputStyle} placeholder="e.g. fork tactics" value={d.conceptTag ?? ''} onChange={(e) => updateNodeData(id, { conceptTag: e.target.value })} />
       <FieldLabel>Max attempts</FieldLabel>
       <input className="nodrag" type="number" style={{ ...inputStyle, width: 80 }} value={d.maxAttempts ?? 3} min={1} onChange={(e) => updateNodeData(id, { maxAttempts: Number(e.target.value) })} />
     </NodeWrapper>
@@ -242,13 +392,12 @@ export function GateNode({ id, data }: NodeProps) {
 
 export function XPNode({ id, data }: NodeProps) {
   const { updateNodeData } = useReactFlow()
-  const d = data as { amount?: number; concept?: string }
+  const d = data as { concept?: string }
   return (
-    <NodeWrapper type="xp">
-      <FieldLabel>Amount</FieldLabel>
-      <input className="nodrag" type="number" style={{ ...inputStyle, width: 80 }} value={d.amount ?? 100} min={0} onChange={(e) => updateNodeData(id, { amount: Number(e.target.value) })} />
-      <FieldLabel>Concept learned</FieldLabel>
-      <input className="nodrag" style={inputStyle} placeholder="e.g. tactical calculation" value={d.concept ?? ''} onChange={(e) => updateNodeData(id, { concept: e.target.value })} />
+    <NodeWrapper type="xp" error={!d.concept?.trim()}>
+      <FieldLabel>Concept demonstrated</FieldLabel>
+      <FieldHint>What the student proved they understand. Shown as a concept chip in the encounter.</FieldHint>
+      <input className="nodrag" style={inputStyle} placeholder="e.g. fork tactics, Sicilian Defense structure" value={d.concept ?? ''} onChange={(e) => updateNodeData(id, { concept: e.target.value })} />
     </NodeWrapper>
   )
 }
@@ -269,10 +418,14 @@ export function ChessGameNode({ id, data }: NodeProps) {
   const { updateNodeData } = useReactFlow()
   const d = data as { fen?: string; caption?: string; analyzeOnMove?: boolean; playerColor?: 'w' | 'b' }
   const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1'
+  const previewFen = d.fen?.trim() || START_FEN
   return (
     <NodeWrapper type="chess_game">
+      <div className="nodrag nowheel" style={{ pointerEvents: 'none', width: 220, margin: '0 auto' }}>
+        <Chessboard position={previewFen} boardWidth={220} arePiecesDraggable={false} />
+      </div>
       <FieldLabel>Starting FEN</FieldLabel>
-      <FieldHint>Leave blank for the standard starting position.</FieldHint>
+      <FieldHint>Leave blank for standard starting position.</FieldHint>
       <input className="nodrag" style={inputStyle} placeholder={START_FEN} value={d.fen ?? ''} onChange={(e) => updateNodeData(id, { fen: e.target.value })} />
       <FieldLabel>Caption</FieldLabel>
       <input className="nodrag" style={inputStyle} placeholder="e.g. Analyse the position" value={d.caption ?? ''} onChange={(e) => updateNodeData(id, { caption: e.target.value })} />
@@ -281,9 +434,11 @@ export function ChessGameNode({ id, data }: NodeProps) {
         <option value="w">White</option>
         <option value="b">Black</option>
       </select>
-      <FieldLabel>Analyse on move</FieldLabel>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        <input className="nodrag" type="checkbox" checked={d.analyzeOnMove ?? false} onChange={(e) => updateNodeData(id, { analyzeOnMove: e.target.checked })} />
+        <FieldLabel>Analyse on move</FieldLabel>
+      </div>
       <FieldHint>Send position to AI after each student move.</FieldHint>
-      <input className="nodrag" type="checkbox" checked={d.analyzeOnMove ?? false} onChange={(e) => updateNodeData(id, { analyzeOnMove: e.target.checked })} />
     </NodeWrapper>
   )
 }
