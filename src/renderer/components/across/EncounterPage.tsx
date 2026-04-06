@@ -4,6 +4,7 @@ import { useNavigate } from '@tanstack/react-router'
 import { useUIStore } from '@/stores/uiStore'
 import { AcrossBlockRenderer } from '@/components/chat/AcrossBlockRenderer'
 import { ChessPanel } from './ChessPanel'
+import { SimulationPanel } from './SimulationPanel'
 import { useEncounterRunner } from '@/across/useEncounterRunner'
 import type { EncounterMessage } from '@/across/useEncounterRunner'
 import { useSettingsStore } from '@/stores/settingsStore'
@@ -11,6 +12,26 @@ import type { BlockDefinition } from '@shared/across/types'
 
 interface EncounterPageProps {
   graphId: string
+}
+
+// ─── Types ─────────────────────────────────────────────────────────────────────
+
+type ChessGameBlock = Extract<BlockDefinition, { type: 'chess_game' }>
+
+interface FloatingPanel {
+  id: string
+  type: 'chess'
+  data: ChessGameBlock
+  pos: { x: number; y: number }
+  minimized: boolean
+}
+
+interface DragState {
+  panelId: string
+  startX: number
+  startY: number
+  origX: number
+  origY: number
 }
 
 // ─── Narrative scroll ──────────────────────────────────────────────────────────
@@ -25,29 +46,42 @@ function NarrativeBlock({
 }: {
   msg: EncounterMessage
   isLatest: boolean
-  onChoice: (variableName: string, value: string) => void
+  onChoice: (variableName: string, value: string, label: string) => void
 }) {
+  // Collect all block parts into one array so AcrossBlockRenderer sees the full message.
+  const blocks = msg.parts
+    .filter((p): p is Extract<typeof p, { kind: 'block' }> => p.kind === 'block')
+    .map(p => p.block)
+
+  const textParts = msg.parts.filter(
+    (p): p is Extract<typeof p, { kind: 'text' }> => p.kind === 'text'
+  )
+
   return (
     <div style={{ marginBottom: 4 }}>
-      {msg.parts.map((part, i) => {
-        if (part.kind === 'block') {
-          return (
-            <AcrossBlockRenderer
-              key={i}
-              blocks={[part.block]}
-              onChoice={msg.role === 'assistant' ? onChoice : undefined}
-            />
-          )
-        }
-        // plain text parts (shouldn't appear often — most content is blocks)
-        return (
-          <p key={i} style={{ fontSize: 14, lineHeight: 1.7, color: '#111827', margin: '4px 0' }}>
-            {part.text}
-          </p>
-        )
-      })}
+      {textParts.map((part, i) => (
+        <p key={i} style={{ fontSize: 14, lineHeight: 1.7, color: '#111827', margin: '4px 0' }}>
+          {part.text}
+        </p>
+      ))}
+      {blocks.length > 0 && (
+        <AcrossBlockRenderer
+          blocks={blocks}
+          onChoice={msg.role === 'assistant' ? onChoice : undefined}
+        />
+      )}
       {msg.streaming && (
-        <span style={{ display: 'inline-block', opacity: 0.4, fontSize: 18 }}>▌</span>
+        <div style={{ display: 'flex', gap: 3, margin: '6px 0', opacity: 0.35 }}>
+          {[0, 1, 2].map(i => (
+            <div
+              key={i}
+              style={{
+                width: 4, height: 4, borderRadius: '50%', background: '#6366f1',
+                animation: `pulse 1.2s ease-in-out ${i * 0.2}s infinite`,
+              }}
+            />
+          ))}
+        </div>
       )}
     </div>
   )
@@ -57,7 +91,7 @@ function NarrativeBlock({
 
 export function EncounterPage({ graphId }: EncounterPageProps) {
   const navigate = useNavigate()
-  const { messages, execState, graph, status, error, start, sendMessage, sendChessAnalysis, updateChessFen, selectChoice } =
+  const { messages, execState, graph, status, error, suggestedReplies, activeSimulation, hasPendingRestart, pendingRestartIsStuck, hasActiveGate, start, sendMessage, continueLesson, sendChessAnalysis, updateChessFen, selectChoice, submitSimulation } =
     useEncounterRunner(graphId)
   const profile = useSettingsStore((s) => s.acrossStudentProfile)
   const isTeacherMode = useSettingsStore((s) => s.isTeacherMode)
@@ -68,6 +102,16 @@ export function EncounterPage({ graphId }: EncounterPageProps) {
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const hasAutoStarted = useRef(false)
 
+  // Floating panel state
+  const [openPanels, setOpenPanels] = useState<FloatingPanel[]>([])
+  const closedPanelIds = useRef<Set<string>>(new Set())
+  const draggingRef = useRef<DragState | null>(null)
+
+  // Reset auto-start flag when graphId changes so re-navigation always starts fresh
+  useEffect(() => {
+    hasAutoStarted.current = false
+  }, [graphId])
+
   // Auto-start
   useEffect(() => {
     if (graph && status === 'idle' && !hasAutoStarted.current) {
@@ -76,17 +120,77 @@ export function EncounterPage({ graphId }: EncounterPageProps) {
     }
   }, [graph, status, start])
 
-  // Detect active chess game
-  const activeChessGame = useMemo((): Extract<BlockDefinition, { type: 'chess_game' }> | null => {
-    for (let i = messages.length - 1; i >= 0; i--) {
-      for (const part of messages[i].parts) {
+  // Detect new chess_game blocks and open floating panels for them
+  useEffect(() => {
+    for (const msg of messages) {
+      for (const part of msg.parts) {
         if (part.kind === 'block' && part.block.type === 'chess_game') {
-          return part.block as Extract<BlockDefinition, { type: 'chess_game' }>
+          const block = part.block as ChessGameBlock
+          if (closedPanelIds.current.has(msg.id)) continue
+          setOpenPanels(prev => {
+            if (prev.some(p => p.id === msg.id)) return prev
+            return [...prev, {
+              id: msg.id,
+              type: 'chess',
+              data: block,
+              pos: { x: Math.max(20, window.innerWidth - 420), y: 80 },
+              minimized: false,
+            }]
+          })
         }
       }
     }
-    return null
   }, [messages])
+
+  // Drag tracking — use refs so listeners don't need re-registration
+  useEffect(() => {
+    const onMouseMove = (e: MouseEvent) => {
+      const drag = draggingRef.current
+      if (!drag) return
+      const dx = e.clientX - drag.startX
+      const dy = e.clientY - drag.startY
+      setOpenPanels(prev =>
+        prev.map(p =>
+          p.id === drag.panelId
+            ? { ...p, pos: { x: drag.origX + dx, y: drag.origY + dy } }
+            : p
+        )
+      )
+    }
+
+    const onMouseUp = () => { draggingRef.current = null }
+
+    window.addEventListener('mousemove', onMouseMove)
+    window.addEventListener('mouseup', onMouseUp)
+    return () => {
+      window.removeEventListener('mousemove', onMouseMove)
+      window.removeEventListener('mouseup', onMouseUp)
+    }
+  }, [])
+
+  const startDrag = (panelId: string, e: React.MouseEvent) => {
+    const panel = openPanels.find(p => p.id === panelId)
+    if (!panel) return
+    e.preventDefault()
+    draggingRef.current = {
+      panelId,
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: panel.pos.x,
+      origY: panel.pos.y,
+    }
+  }
+
+  const toggleMinimize = (panelId: string) => {
+    setOpenPanels(prev =>
+      prev.map(p => p.id === panelId ? { ...p, minimized: !p.minimized } : p)
+    )
+  }
+
+  const closePanel = (panelId: string) => {
+    closedPanelIds.current.add(panelId)
+    setOpenPanels(prev => prev.filter(p => p.id !== panelId))
+  }
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
@@ -111,7 +215,6 @@ export function EncounterPage({ graphId }: EncounterPageProps) {
   }
 
   const handleChessMove = (fen: string, san: string) => {
-    if (!activeChessGame?.analyzeOnMove) return
     sendChessAnalysis(fen, san)
   }
 
@@ -125,8 +228,25 @@ export function EncounterPage({ graphId }: EncounterPageProps) {
   const isGenerating = status === 'generating' || status === 'loading' || status === 'awaiting_tool'
   const studentName = profile?.name ?? 'You'
 
+  const panelBtnStyle: React.CSSProperties = {
+    background: 'rgba(255,255,255,0.1)',
+    border: 'none',
+    color: 'white',
+    borderRadius: 4,
+    width: 22,
+    height: 22,
+    cursor: 'pointer',
+    fontSize: 14,
+    lineHeight: '22px',
+    padding: 0,
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+  }
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', background: '#f9fafb' }}>
+      <style>{`@keyframes pulse { 0%,100%{transform:scale(0.8);opacity:0.4} 50%{transform:scale(1.2);opacity:1} }`}</style>
 
       {/* Minimal header */}
       <div style={{
@@ -147,10 +267,17 @@ export function EncounterPage({ graphId }: EncounterPageProps) {
           style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#374151', fontSize: 18, padding: '0 4px' }}
         >←</button>
 
-        <div style={{ flex: 1 }}>
+        <div style={{ flex: 1, display: 'flex', alignItems: 'center', gap: 8 }}>
+          {graph?.name && (
+            <div style={{ fontSize: 12, color: '#6b7280', fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {graph.name}
+            </div>
+          )}
           {isGenerating && (
-            <div style={{ fontSize: 11, color: '#f59e0b', letterSpacing: '0.08em' }}>
-              ● LIVE
+            <div style={{ display: 'flex', gap: 2, alignItems: 'center' }}>
+              {[0,1,2].map(i => (
+                <div key={i} style={{ width: 3, height: 3, borderRadius: '50%', background: '#f59e0b', animation: `pulse 1s ease-in-out ${i * 0.15}s infinite` }} />
+              ))}
             </div>
           )}
         </div>
@@ -165,6 +292,16 @@ export function EncounterPage({ graphId }: EncounterPageProps) {
         >
           {studentName}
         </button>
+
+        {execState && execState.xp > 0 && (
+          <div style={{
+            fontSize: 11, fontWeight: 700, color: '#059669',
+            background: '#d1fae5', borderRadius: 20, padding: '2px 10px',
+            border: '1px solid #6ee7b7', letterSpacing: '0.02em',
+          }}>
+            ⚡ {execState.xp} XP
+          </div>
+        )}
 
         {execState && execState.conceptsLearned.length > 0 && (
           <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', maxWidth: 300 }}>
@@ -197,14 +334,12 @@ export function EncounterPage({ graphId }: EncounterPageProps) {
         )}
       </div>
 
-      {/* Narrative + chess */}
-      <div style={{ flex: 1, display: 'flex', overflow: 'hidden' }}>
-
-        {/* Narrative scroll */}
+      {/* Narrative scroll — scroll lives on the outer div so theatre mode can break out of max-width */}
+      <div style={{ flex: 1, overflowY: 'auto' }}>
         <div style={{
-          flex: 1, overflowY: 'auto', padding: '32px 24px',
+          padding: '32px 24px',
           maxWidth: 720, margin: '0 auto', width: '100%',
-          minWidth: 0,
+          boxSizing: 'border-box',
         }}>
           {error && (
             <div style={{ background: '#fef2f2', border: '1px solid #fca5a5', borderRadius: 8, padding: 16, color: '#991b1b', marginBottom: 16 }}>
@@ -232,13 +367,84 @@ export function EncounterPage({ graphId }: EncounterPageProps) {
 
           <div ref={bottomRef} />
         </div>
-
-        {activeChessGame && (
-          <div style={{ width: 380, flexShrink: 0, display: 'flex', flexDirection: 'column', background: '#f3f4f6', borderLeft: '1px solid #e5e7eb' }}>
-            <ChessPanel block={activeChessGame} onMove={handleChessMove} onPositionChange={updateChessFen} />
-          </div>
-        )}
       </div>
+
+      {/* Completion / stuck panel */}
+      {hasPendingRestart && status === 'awaiting_input' && (
+        <div style={{ background: 'white', borderTop: '1px solid #e5e7eb', flexShrink: 0 }}>
+          <div style={{ maxWidth: 720, margin: '0 auto', padding: '16px 24px' }}>
+            {!pendingRestartIsStuck && execState ? (
+              /* ── Achievement card ── */
+              <div style={{
+                background: 'linear-gradient(135deg, #0f172a 0%, #1e1b4b 100%)',
+                borderRadius: 12, padding: '20px 24px',
+                display: 'flex', flexDirection: 'column', gap: 12,
+              }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <div style={{ fontSize: 22 }}>✦</div>
+                  <div>
+                    <div style={{ fontSize: 13, fontWeight: 800, color: 'white', letterSpacing: '-0.01em' }}>
+                      {graph?.name ?? 'Chapter'} — Complete
+                    </div>
+                    <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>
+                      The story doesn't end here.
+                    </div>
+                  </div>
+                  {execState.xp > 0 && (
+                    <div style={{
+                      marginLeft: 'auto', background: '#059669', color: 'white',
+                      borderRadius: 20, padding: '4px 14px', fontSize: 13, fontWeight: 800,
+                    }}>
+                      +{execState.xp} XP
+                    </div>
+                  )}
+                </div>
+
+                {execState.conceptsLearned.filter(Boolean).length > 0 && (
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    {execState.conceptsLearned.filter(Boolean).map((c, i) => (
+                      <div key={i} style={{
+                        background: 'rgba(99,102,241,0.25)', color: '#a5b4fc',
+                        borderRadius: 20, padding: '2px 10px', fontSize: 11, fontWeight: 600,
+                        border: '1px solid rgba(99,102,241,0.4)',
+                      }}>
+                        {c}
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <button
+                  onClick={continueLesson}
+                  style={{
+                    marginTop: 4,
+                    padding: '10px 20px',
+                    background: '#6366f1', color: 'white',
+                    border: 'none', borderRadius: 8,
+                    fontSize: 14, fontWeight: 600, cursor: 'pointer',
+                    letterSpacing: '0.02em', alignSelf: 'flex-start',
+                  }}
+                >
+                  Continue the story →
+                </button>
+              </div>
+            ) : (
+              /* ── Stuck — simpler nudge ── */
+              <button
+                onClick={continueLesson}
+                style={{
+                  width: '100%', padding: '10px 20px',
+                  background: '#f3f4f6', color: '#374151',
+                  border: '1px solid #d1d5db', borderRadius: 8,
+                  fontSize: 14, fontWeight: 600, cursor: 'pointer',
+                }}
+              >
+                Try a different path →
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Input — styled as a script line, not a chat box */}
       <div style={{ background: 'white', borderTop: '1px solid #e5e7eb', flexShrink: 0 }}>
@@ -251,6 +457,41 @@ export function EncounterPage({ graphId }: EncounterPageProps) {
             {studentName}
           </div>
         )}
+
+        {/* Suggested replies — chips above the textarea, visible before the student types */}
+        {suggestedReplies.length > 0 && status === 'awaiting_input' && (
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 8 }}>
+            {suggestedReplies.map((reply, i) => (
+              <button
+                key={i}
+                onClick={() => sendMessage(reply)}
+                style={{
+                  background: '#f5f3ff',
+                  border: '1px solid #c4b5fd',
+                  borderRadius: 20,
+                  padding: '4px 12px',
+                  fontSize: 12,
+                  fontFamily: 'Georgia, serif',
+                  fontStyle: 'italic',
+                  color: '#5b21b6',
+                  cursor: 'pointer',
+                  lineHeight: 1.5,
+                  transition: 'background 0.12s, border-color 0.12s',
+                  whiteSpace: 'nowrap',
+                  maxWidth: 220,
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                }}
+                title={reply}
+                onMouseEnter={e => { (e.currentTarget as HTMLElement).style.background = '#ede9fe'; (e.currentTarget as HTMLElement).style.borderColor = '#7c3aed' }}
+                onMouseLeave={e => { (e.currentTarget as HTMLElement).style.background = '#f5f3ff'; (e.currentTarget as HTMLElement).style.borderColor = '#c4b5fd' }}
+              >
+                {reply}
+              </button>
+            ))}
+          </div>
+        )}
+
         <div style={{ display: 'flex', gap: 8, alignItems: 'flex-end' }}>
           <textarea
             ref={inputRef}
@@ -258,11 +499,9 @@ export function EncounterPage({ graphId }: EncounterPageProps) {
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={handleKeyDown}
             placeholder={
-              status === 'awaiting_input'
-                ? '…'
-                : isGenerating
-                  ? ''
-                  : '…'
+              status !== 'awaiting_input' ? '' :
+              hasActiveGate ? 'Share your thinking…' :
+              'Ask anything, or say what you see…'
             }
             disabled={status !== 'awaiting_input'}
             rows={2}
@@ -291,13 +530,67 @@ export function EncounterPage({ graphId }: EncounterPageProps) {
             }}
           >→</button>
         </div>
-
-        {execState && execState.attempts > 0 && status === 'awaiting_input' && (
-          <div style={{ fontSize: 10, color: '#f59e0b', marginTop: 6, letterSpacing: '0.04em' }}>
-            attempt {execState.attempts}
-          </div>
-        )}
       </div>
+      </div>
+
+      {/* Simulation panel */}
+      {activeSimulation && (
+        <SimulationPanel
+          simType={activeSimulation.simType}
+          simConfig={activeSimulation.simConfig}
+          onSubmit={submitSimulation}
+        />
+      )}
+
+      {/* Floating app panels */}
+      <div style={{ position: 'fixed', inset: 0, pointerEvents: 'none', zIndex: 100 }}>
+        {openPanels.map(panel => (
+          <div
+            key={panel.id}
+            style={{
+              position: 'absolute',
+              left: panel.pos.x,
+              top: panel.pos.y,
+              pointerEvents: 'all',
+              width: 380,
+              boxShadow: '0 8px 32px rgba(0,0,0,0.25)',
+              borderRadius: 10,
+              overflow: 'hidden',
+              border: '1px solid #374151',
+            }}
+          >
+            {/* Title bar */}
+            <div
+              onMouseDown={(e) => startDrag(panel.id, e)}
+              style={{
+                background: '#1f2937',
+                padding: '8px 12px',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                cursor: 'grab',
+                userSelect: 'none',
+              }}
+            >
+              <span style={{ color: 'white', fontSize: 12, fontWeight: 600 }}>♟ Chess</span>
+              <div style={{ display: 'flex', gap: 6 }}>
+                <button onClick={() => toggleMinimize(panel.id)} style={panelBtnStyle}>–</button>
+                <button onClick={() => closePanel(panel.id)} style={panelBtnStyle}>×</button>
+              </div>
+            </div>
+
+            {/* Content */}
+            {!panel.minimized && (
+              <ChessPanel
+                block={panel.data}
+                onMove={(fen, san) => {
+                  if (panel.data.analyzeOnMove) handleChessMove(fen, san)
+                }}
+                onPositionChange={updateChessFen}
+              />
+            )}
+          </div>
+        ))}
       </div>
     </div>
   )

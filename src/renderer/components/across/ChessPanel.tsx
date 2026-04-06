@@ -162,11 +162,8 @@ export function ChessPanel({ block, onMove, onPositionChange }: ChessPanelProps)
         display: 'flex', alignItems: 'center', justifyContent: 'space-between',
       }}>
         <div>
-          <div style={{ color: 'white', fontWeight: 700, fontSize: 13 }}>
-            ♟ Chess
-          </div>
           {block.caption && (
-            <div style={{ color: '#94a3b8', fontSize: 11, marginTop: 2 }}>{block.caption}</div>
+            <div style={{ color: '#94a3b8', fontSize: 11 }}>{block.caption}</div>
           )}
         </div>
         <button
@@ -206,19 +203,6 @@ export function ChessPanel({ block, onMove, onPositionChange }: ChessPanelProps)
         </div>
       </div>
 
-      {/* Status bar */}
-      <div style={{
-        padding: '8px 14px', borderTop: '1px solid #2d2d4e',
-        minHeight: 36, display: 'flex', alignItems: 'center', gap: 8,
-      }}>
-        {status ? (
-          <span style={{ color: '#f59e0b', fontSize: 12, fontWeight: 700 }}>{status}</span>
-        ) : (
-          <span style={{ color: thinking ? '#6366f1' : isPlayerTurn ? '#22c55e' : '#64748b', fontSize: 11, fontWeight: thinking || isPlayerTurn ? 600 : 400 }}>
-            {thinking ? 'Opponent thinking…' : `${turnLabel} to move${isPlayerTurn ? ' — your turn' : ''}`}
-          </span>
-        )}
-      </div>
     </div>
   )
 }
