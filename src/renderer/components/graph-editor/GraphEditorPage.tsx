@@ -86,7 +86,7 @@ const TOOL_LABEL: Record<string, string> = Object.fromEntries(
 
 // ─── Per-tool structured arg editors ──────────────────────────────────────────
 
-const PLANETS = ['mercury', 'venus', 'earth', 'mars', 'jupiter', 'saturn', 'uranus', 'neptune']
+const PLANETS = ['mercury', 'venus', 'earth', 'moon', 'mars', 'jupiter', 'saturn', 'uranus', 'neptune', 'pluto', 'sun']
 const LICHESS_THEMES = ['fork', 'pin', 'skewer', 'discoveredAttack', 'doubleCheck', 'mateIn1', 'mateIn2', 'sacrifice', 'endgame', 'opening', 'middlegame', 'crushing', 'hangingPiece']
 const MET_DEPARTMENTS = ['', 'American Decorative Arts', 'American Paintings and Sculpture', 'Ancient Near Eastern Art', 'Arms and Armor', 'Arts of Africa, Oceania, and the Americas', 'Asian Art', 'Costume Institute', 'Drawings and Prints', 'Egyptian Art', 'European Paintings', 'European Sculpture and Decorative Arts', 'Greek and Roman Art', 'Islamic Art', 'Medieval Art', 'Modern and Contemporary Art', 'Musical Instruments', 'Photographs', 'The American Wing']
 

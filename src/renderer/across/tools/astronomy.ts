@@ -61,6 +61,11 @@ const PLANETS: Record<string, PlanetData> = {
     diameterKm: 2376, moons: 5, gravityRelative: 0.063, color: '#c8a87a',
     description: 'Dwarf planet in the Kuiper Belt. Its moon Charon is so large the two orbit a shared center of mass.',
   },
+  moon: {
+    name: 'The Moon', distanceAU: 0.00257, orbitalPeriodYears: 0.0748,
+    diameterKm: 3474, moons: 0, gravityRelative: 0.165, color: '#d4d4d4',
+    description: "Earth's only natural satellite. Tidally locked so we always see the same face. Surface temperature swings from −173 °C (night) to 127 °C (day).",
+  },
   sun: {
     name: 'The Sun', distanceAU: 0, orbitalPeriodYears: 0,
     diameterKm: 1392700, moons: 0, gravityRelative: 27.9, color: '#FDB813',
