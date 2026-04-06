@@ -2,12 +2,14 @@ import { ActionIcon, Box, Flex, NavLink, Stack, Text, Tooltip } from '@mantine/c
 import SwipeableDrawer from '@mui/material/SwipeableDrawer'
 import {
   IconCode,
+  IconHelp,
   IconLayoutSidebarLeftCollapse,
   IconNetwork,
   IconSettingsFilled,
 } from '@tabler/icons-react'
 import { useNavigate } from '@tanstack/react-router'
 import clsx from 'clsx'
+import { graphsApi } from '@/across/api'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ScalableIcon } from './components/common/ScalableIcon'
 import ThemeSwitchButton from './components/dev/ThemeSwitchButton'
@@ -34,9 +36,8 @@ function LessonsList({ onNavigate }: { onNavigate: () => void }) {
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
-    window.electronAPI
-      .invoke('across:graphs:list')
-      .then((list: GraphSummary[]) => setLessons(list ?? []))
+    graphsApi.list()
+      .then((list) => setLessons(list ?? []))
       .catch(() => setLessons([]))
       .finally(() => setLoading(false))
   }, [])
@@ -201,6 +202,15 @@ function TeacherSidebar({ onClose }: { onClose: () => void }) {
         <NavLink
           c="chatbox-secondary"
           className="rounded"
+          label="Help & Guide"
+          leftSection={<ScalableIcon icon={IconHelp} size={20} />}
+          onClick={() => go(() => navigate({ to: '/help' }))}
+          variant="light"
+          p="xs"
+        />
+        <NavLink
+          c="chatbox-secondary"
+          className="rounded"
           label="Settings"
           leftSection={<ScalableIcon icon={IconSettingsFilled} size={20} />}
           onClick={() => go(() => navigateToSettings())}
@@ -293,7 +303,7 @@ export default function Sidebar() {
       open={showSidebar}
       onClose={() => setShowSidebar(false)}
       onOpen={() => setShowSidebar(true)}
-      ModalProps={{ keepMounted: true }}
+      ModalProps={{ keepMounted: true, disableEnforceFocus: true }}
       sx={{
         '& .MuiDrawer-paper': {
           backgroundImage: 'none',
@@ -307,7 +317,6 @@ export default function Sidebar() {
         language === 'ar' ? { sx: { direction: 'rtl', overflowY: 'initial' } } : { sx: { overflowY: 'initial' } }
       }
       disableSwipeToOpen={CHATBOX_BUILD_PLATFORM !== 'ios'}
-      disableEnforceFocus={true}
     >
       <Box
         h="100%"

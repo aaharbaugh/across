@@ -491,6 +491,9 @@ export default abstract class AbstractAISDKModel implements ModelInterface {
       stopWhen: stepCountIs(options.maxSteps || Number.MAX_SAFE_INTEGER),
       tools: options.tools,
       abortSignal: options.signal,
+      // Disable AI SDK built-in retry — our createRetryable wrapper handles 5xx,
+      // and retrying 429s immediately makes rate limiting dramatically worse.
+      maxRetries: 0,
       ...callSettings,
     })
 

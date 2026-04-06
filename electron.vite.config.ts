@@ -237,7 +237,7 @@ export default defineConfig(({ mode }) => {
         'import.meta.env.VITE_API_BASE_URL': JSON.stringify(process.env.VITE_API_BASE_URL || ''),
       },
       optimizeDeps: {
-        include: ['mermaid'],
+        include: ['mermaid', 'three'],
         esbuildOptions: {
           target: 'es2015',
         },
