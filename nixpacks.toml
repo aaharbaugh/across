@@ -1,2 +1,12 @@
 [variables]
 NODE_VERSION = "22.14.0"
+CHATBOX_BUILD_PLATFORM = "web"
+
+[phases.install]
+cmds = ["npm install -g pnpm", "pnpm install --frozen-lockfile"]
+
+[phases.build]
+cmds = ["pnpm run build:web"]
+
+[start]
+cmd = "npx serve ./release/app/dist/renderer -p $PORT -s"
