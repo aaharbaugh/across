@@ -60,7 +60,7 @@ function NarrativeBlock({
   return (
     <div style={{ marginBottom: 4 }}>
       {textParts.map((part, i) => (
-        <p key={i} style={{ fontSize: 14, lineHeight: 1.7, color: '#111827', margin: '4px 0' }}>
+        <p key={i} style={{ fontSize: 14, lineHeight: 1.7, color: 'var(--enc-text, #111827)', margin: '4px 0' }}>
           {part.text}
         </p>
       ))}
@@ -244,16 +244,31 @@ export function EncounterPage({ graphId }: EncounterPageProps) {
     justifyContent: 'center',
   }
 
+  // Build CSS custom properties from graph theme, falling back to built-in defaults
+  const t = graph?.theme
+  const themeVars = t ? {
+    '--enc-bg':          t.bg,
+    '--enc-surface':     t.surface,
+    '--enc-text':        t.text,
+    '--enc-text-muted':  t.textMuted,
+    '--enc-accent':      t.accent,
+    '--enc-accent-soft': t.accentSoft,
+    '--enc-border':      t.border,
+    '--enc-scene-bg':    t.sceneBg,
+    '--enc-scene-text':  t.sceneText,
+    '--enc-font-body':   t.fontBody,
+  } as React.CSSProperties : {}
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', background: '#f9fafb' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', background: 'var(--enc-bg, #f9fafb)', ...themeVars }}>
       <style>{`@keyframes pulse { 0%,100%{transform:scale(0.8);opacity:0.4} 50%{transform:scale(1.2);opacity:1} }`}</style>
 
       {/* Minimal header */}
       <div style={{
         display: 'flex', alignItems: 'center', gap: 10,
         padding: '8px 16px',
-        background: 'white',
-        borderBottom: '1px solid #e5e7eb',
+        background: 'var(--enc-surface, white)',
+        borderBottom: '1px solid var(--enc-border, #e5e7eb)',
         flexShrink: 0,
       }}>
         {!showSidebar && (
@@ -335,7 +350,7 @@ export function EncounterPage({ graphId }: EncounterPageProps) {
       </div>
 
       {/* Narrative scroll — scroll lives on the outer div so theatre mode can break out of max-width */}
-      <div style={{ flex: 1, overflowY: 'auto' }}>
+      <div style={{ flex: 1, overflowY: 'auto', fontFamily: 'var(--enc-font-body, Georgia, serif)' }}>
         <div style={{
           padding: '32px 24px',
           maxWidth: 720, margin: '0 auto', width: '100%',
@@ -447,12 +462,12 @@ export function EncounterPage({ graphId }: EncounterPageProps) {
       )}
 
       {/* Input — styled as a script line, not a chat box */}
-      <div style={{ background: 'white', borderTop: '1px solid #e5e7eb', flexShrink: 0 }}>
+      <div style={{ background: 'var(--enc-surface, white)', borderTop: '1px solid var(--enc-border, #e5e7eb)', flexShrink: 0 }}>
       <div style={{ padding: '12px 24px 16px', maxWidth: 720, margin: '0 auto', width: '100%', boxSizing: 'border-box' }}>
         {status === 'awaiting_input' && (
           <div style={{
             fontSize: 10, fontWeight: 700, letterSpacing: '0.12em',
-            textTransform: 'uppercase', color: '#6366f1', marginBottom: 6,
+            textTransform: 'uppercase', color: 'var(--enc-accent, #6366f1)', marginBottom: 6,
           }}>
             {studentName}
           </div>
@@ -466,14 +481,14 @@ export function EncounterPage({ graphId }: EncounterPageProps) {
                 key={i}
                 onClick={() => sendMessage(reply)}
                 style={{
-                  background: '#f5f3ff',
-                  border: '1px solid #c4b5fd',
+                  background: 'var(--enc-accent-soft, #f5f3ff)',
+                  border: '1px solid color-mix(in srgb, var(--enc-accent, #6366f1) 40%, transparent)',
                   borderRadius: 20,
                   padding: '4px 12px',
                   fontSize: 12,
-                  fontFamily: 'Georgia, serif',
+                  fontFamily: 'var(--enc-font-body, Georgia, serif)',
                   fontStyle: 'italic',
-                  color: '#5b21b6',
+                  color: 'var(--enc-accent, #5b21b6)',
                   cursor: 'pointer',
                   lineHeight: 1.5,
                   transition: 'background 0.12s, border-color 0.12s',
@@ -483,8 +498,8 @@ export function EncounterPage({ graphId }: EncounterPageProps) {
                   textOverflow: 'ellipsis',
                 }}
                 title={reply}
-                onMouseEnter={e => { (e.currentTarget as HTMLElement).style.background = '#ede9fe'; (e.currentTarget as HTMLElement).style.borderColor = '#7c3aed' }}
-                onMouseLeave={e => { (e.currentTarget as HTMLElement).style.background = '#f5f3ff'; (e.currentTarget as HTMLElement).style.borderColor = '#c4b5fd' }}
+                onMouseEnter={e => { (e.currentTarget as HTMLElement).style.background = 'var(--enc-accent-soft, #ede9fe)' }}
+                onMouseLeave={e => { (e.currentTarget as HTMLElement).style.background = 'var(--enc-accent-soft, #f5f3ff)' }}
               >
                 {reply}
               </button>
@@ -508,13 +523,13 @@ export function EncounterPage({ graphId }: EncounterPageProps) {
             style={{
               flex: 1, resize: 'none',
               border: 'none',
-              borderBottom: `1px solid ${status === 'awaiting_input' ? 'rgba(99,102,241,0.5)' : '#e5e7eb'}`,
+              borderBottom: `1px solid ${status === 'awaiting_input' ? 'var(--enc-accent, rgba(99,102,241,0.5))' : 'var(--enc-border, #e5e7eb)'}`,
               padding: '6px 0', fontSize: 14,
-              fontFamily: 'Georgia, serif',
+              fontFamily: 'var(--enc-font-body, Georgia, serif)',
               fontStyle: 'italic',
               outline: 'none', lineHeight: 1.6,
               background: 'transparent',
-              color: status !== 'awaiting_input' ? '#9ca3af' : '#111827',
+              color: status !== 'awaiting_input' ? 'var(--enc-text-muted, #9ca3af)' : 'var(--enc-text, #111827)',
               transition: 'border-color 0.2s',
             }}
           />
@@ -523,7 +538,7 @@ export function EncounterPage({ graphId }: EncounterPageProps) {
             disabled={status !== 'awaiting_input' || !input.trim()}
             style={{
               background: 'none',
-              color: status !== 'awaiting_input' || !input.trim() ? '#374151' : '#6366f1',
+              color: status !== 'awaiting_input' || !input.trim() ? 'var(--enc-text-muted, #374151)' : 'var(--enc-accent, #6366f1)',
               border: 'none', cursor: 'pointer',
               fontSize: 18, padding: '6px 4px',
               transition: 'color 0.15s',

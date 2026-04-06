@@ -204,6 +204,36 @@ export type GraphNode =
 
 // ─── Graph ─────────────────────────────────────────────────────────────────────
 
+/**
+ * Visual theme for an encounter. Stored on the graph and applied as CSS custom
+ * properties when a student enters the experience. All values are valid CSS strings.
+ * Falls back to the default light theme when absent.
+ */
+export interface EncounterTheme {
+  /** Short display name, e.g. "Deep Space" */
+  name: string
+  /** Page background — any CSS color or gradient */
+  bg: string
+  /** Card / input surface color */
+  surface: string
+  /** Primary narrative prose color */
+  text: string
+  /** Secondary / muted text color */
+  textMuted: string
+  /** Primary accent — buttons, XP pill, highlights */
+  accent: string
+  /** Soft tint of accent — chip backgrounds, hover states */
+  accentSoft: string
+  /** Border / divider color */
+  border: string
+  /** Scene header card background (CSS gradient recommended) */
+  sceneBg: string
+  /** Scene header text color */
+  sceneText: string
+  /** Body / prose font-family string */
+  fontBody: string
+}
+
 export interface Graph {
   id: string
   name?: string
@@ -214,6 +244,8 @@ export interface Graph {
   narratorContext?: string
   /** Character voice definitions. Each entry tells Claude how this character speaks. */
   characters?: Array<{ name: string; voice: string }>
+  /** Optional visual theme applied to the encounter page. */
+  theme?: EncounterTheme
 }
 
 // ─── Executor State ────────────────────────────────────────────────────────────

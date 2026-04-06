@@ -31,25 +31,25 @@ function SceneHeaderBlock({ block }: { block: Extract<BlockDefinition, { type: '
     <div style={{
       margin: '4px -16px 16px -16px',
       padding: '20px 20px 16px',
-      background: 'linear-gradient(135deg, #0f172a 0%, #1e1b4b 100%)',
+      background: 'var(--enc-scene-bg, linear-gradient(135deg, #0f172a 0%, #1e1b4b 100%))',
       borderRadius: '12px 12px 4px 4px',
       position: 'relative',
       overflow: 'hidden',
     }}>
-      {/* Subtle texture line */}
+      {/* Accent line using theme accent color */}
       <div style={{
         position: 'absolute', top: 0, left: 0, right: 0, height: 2,
-        background: 'linear-gradient(90deg, #6366f1, #0ea5e9, #6366f1)',
-        opacity: 0.7,
+        background: 'linear-gradient(90deg, var(--enc-accent, #6366f1), transparent, var(--enc-accent, #6366f1))',
+        opacity: 0.8,
       }} />
-      <div style={{ fontSize: 10, fontWeight: 700, letterSpacing: '0.15em', textTransform: 'uppercase', color: '#6366f1', marginBottom: 6 }}>
+      <div style={{ fontSize: 10, fontWeight: 700, letterSpacing: '0.15em', textTransform: 'uppercase', color: 'var(--enc-accent, #6366f1)', marginBottom: 6 }}>
         {block.year}
       </div>
-      <div style={{ fontSize: 18, fontWeight: 800, color: 'white', letterSpacing: '-0.01em', lineHeight: 1.2 }}>
+      <div style={{ fontSize: 18, fontWeight: 800, color: 'var(--enc-scene-text, white)', letterSpacing: '-0.01em', lineHeight: 1.2 }}>
         {block.location}
       </div>
       {block.subtitle && (
-        <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 5, letterSpacing: '0.04em' }}>
+        <div style={{ fontSize: 11, color: 'color-mix(in srgb, var(--enc-scene-text, white) 60%, transparent)', marginTop: 5, letterSpacing: '0.04em' }}>
           {block.subtitle}
         </div>
       )}
@@ -67,7 +67,7 @@ function TextBlock({ block }: { block: Extract<BlockDefinition, { type: 'text' }
     .replace(/\n/g, '<br/>')
   return (
     <div
-      style={{ fontSize: 14, lineHeight: 1.7, color: '#111827', marginBottom: 4 }}
+      style={{ fontSize: 14, lineHeight: 1.7, color: 'var(--enc-text, #111827)', marginBottom: 4 }}
       // biome-ignore lint/security/noDangerouslySetInnerHtml: controlled markdown render
       dangerouslySetInnerHTML={{ __html: html }}
     />
@@ -175,13 +175,13 @@ function ChoiceBlock({
             style={{
               textAlign: 'left', padding: '8px 14px', borderRadius: 6, fontSize: 13,
               cursor: active ? 'pointer' : 'default',
-              border: `1px solid ${active ? '#d1d5db' : '#e5e7eb'}`,
-              background: active ? 'white' : '#f9fafb',
-              color: active ? '#111827' : '#9ca3af',
+              border: `1px solid ${active ? 'var(--enc-border, #d1d5db)' : '#e5e7eb'}`,
+              background: active ? 'var(--enc-surface, white)' : '#f9fafb',
+              color: active ? 'var(--enc-text, #111827)' : '#9ca3af',
               transition: 'background 0.15s',
             }}
-            onMouseEnter={(e) => { if (active) (e.currentTarget as HTMLButtonElement).style.background = '#f0f9ff' }}
-            onMouseLeave={(e) => { if (active) (e.currentTarget as HTMLButtonElement).style.background = 'white' }}
+            onMouseEnter={(e) => { if (active) (e.currentTarget as HTMLButtonElement).style.background = 'var(--enc-accent-soft, #f0f9ff)' }}
+            onMouseLeave={(e) => { if (active) (e.currentTarget as HTMLButtonElement).style.background = 'var(--enc-surface, white)' }}
           >
             {opt.label}
           </button>
@@ -259,7 +259,7 @@ function DialogueBlock({ block }: { block: Extract<BlockDefinition, { type: 'dia
       </div>
       <div
         style={{
-          fontSize: 14, lineHeight: 1.65, color: '#1f2937',
+          fontSize: 14, lineHeight: 1.65, color: 'var(--enc-text, #1f2937)',
           fontStyle: 'italic',
         }}
         // biome-ignore lint/security/noDangerouslySetInnerHtml: controlled render

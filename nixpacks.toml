@@ -7,11 +7,12 @@ PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD = "1"
 [phases.install]
 cmds = [
   "npm install -g pnpm",
-  "pnpm install --frozen-lockfile --ignore-scripts"
+  "ELECTRON_SKIP_BINARY_DOWNLOAD=1 PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 pnpm install --frozen-lockfile --ignore-scripts",
+  "rm -rf node_modules/electron/dist"
 ]
 
 [phases.build]
-cmds = ["pnpm run build:web"]
+cmds = ["CHATBOX_BUILD_PLATFORM=web npx cross-env CHATBOX_BUILD_PLATFORM=web electron-vite build"]
 
 [start]
 cmd = "npx serve ./release/app/dist/renderer -p $PORT -s"

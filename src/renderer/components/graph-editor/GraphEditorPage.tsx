@@ -6,7 +6,7 @@ import { settingsStore } from '@/stores/settingsStore'
 import { SessionSettingsSchema } from '@shared/types'
 import { lastUsedModelStore } from '@/stores/lastUsedModelStore'
 import { graphsApi } from '@/across/api'
-import type { Graph } from '@shared/across/types'
+import type { Graph, EncounterTheme } from '@shared/across/types'
 import { StageGridEditor, COLUMNS, defaultGridNodeData, type GridNode } from './StageGridEditor'
 import { serializeGridToGraph, deserializeGraphToGrid } from './stageGridSerializer'
 import { NODE_COLORS, NODE_LABELS } from './NodeTypes'
@@ -1134,6 +1134,12 @@ export function GraphEditorPage() {
   const fileMenuRef  = useRef<HTMLDivElement>(null)
   const [showFileMenu, setShowFileMenu] = useState(false)
 
+  // ── Theme ─────────────────────────────────────────────────────────────────
+
+  const [theme, setTheme]           = useState<EncounterTheme | null>(null)
+  const [showTheme, setShowTheme]   = useState(false)
+  const [genTheme, setGenTheme]     = useState(false)
+
   // ── AI generator ───────────────────────────────────────────────────────────
 
   const [showGenerator, setShowGenerator] = useState(false)
@@ -1363,6 +1369,68 @@ Rules:
     }
   }, [genPrompt, generating, genHistory, gridNodes, rowCount])
 
+  // ── Theme generator ────────────────────────────────────────────────────────
+
+  const handleGenerateTheme = useCallback(async () => {
+    setGenTheme(true)
+    try {
+      const globalSettings = settingsStore.getState().getSettings()
+      const sessionSettings = SessionSettingsSchema.parse({
+        ...globalSettings,
+        provider: globalSettings.defaultChatModel?.provider,
+        modelId: globalSettings.defaultChatModel?.model,
+      })
+      const dependencies = await createModelDependencies()
+      const model = getModel(sessionSettings, globalSettings, { uuid: '' }, dependencies)
+      if (!model) throw new Error('No AI model configured.')
+
+      const context = [
+        graphName !== 'Untitled Graph' ? `Lesson: ${graphName}` : '',
+        narratorContext ? `World context: ${narratorContext}` : '',
+        gridNodes.filter(n => n.type === 'character').map(n => `Character: ${(n.data.name as string) ?? ''} (${(n.data.voice as string) ?? ''})`).join('\n'),
+        gridNodes.filter(n => n.type === 'scene').slice(0, 2).map(n => `Scene: ${(n.data.location as string) ?? ''} ${(n.data.year as string) ?? ''}`).join('\n'),
+      ].filter(Boolean).join('\n')
+
+      const systemPrompt = `You are a visual theme designer for an immersive educational encounter.
+Given a lesson description, return ONLY a valid JSON object matching this exact shape (no markdown, no extra text):
+{
+  "name": "Short evocative theme name",
+  "bg": "#hex or CSS gradient (page background)",
+  "surface": "#hex (card/panel surface color)",
+  "text": "#hex (primary narrative text — must contrast with surface)",
+  "textMuted": "#hex (secondary/muted text)",
+  "accent": "#hex (primary accent — buttons, highlights)",
+  "accentSoft": "#hex (soft tint of accent for chip backgrounds)",
+  "border": "#hex (divider/border color)",
+  "sceneBg": "CSS linear-gradient (scene header card background, dark/atmospheric)",
+  "sceneText": "#hex (scene header text, must contrast with sceneBg)",
+  "fontBody": "Web-safe CSS font-family string, e.g. 'Georgia, serif' or 'system-ui, sans-serif'"
+}
+
+Design rules:
+- text must have 4.5:1 contrast ratio against surface (WCAG AA)
+- sceneText must contrast against sceneBg
+- accent should feel appropriate to the era/setting
+- fontBody: serif fonts for historical/literary themes, sans-serif for science/modern
+- Make it atmospheric and immersive — match the historical period and emotional tone`
+
+      const result = await model.chat([
+        { role: 'system' as const, content: systemPrompt },
+        { role: 'user' as const, content: context || `Generic educational encounter theme` },
+      ], {})
+      const raw = result.contentParts.filter(p => p.type === 'text').map(p => ('text' in p ? p.text : '')).join('').trim()
+      const stripped = raw.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim()
+      const parsed = JSON.parse(stripped) as EncounterTheme
+      setTheme(parsed)
+      setIsDirty(true)
+      setStatus(`Theme "${parsed.name}" generated`)
+    } catch (err) {
+      setStatus(`Theme error: ${err instanceof Error ? err.message : String(err)}`)
+    } finally {
+      setGenTheme(false)
+    }
+  }, [graphName, narratorContext, gridNodes])
+
   // ── Grid change handler ────────────────────────────────────────────────────
 
   const handleGridChange = useCallback(
@@ -1385,6 +1453,7 @@ Rules:
     setGraphName('Untitled Graph')
     setCharacterId('')
     setNarratorContext('')
+    setTheme(null)
     setIsDirty(false)
     setIsLegacy(false)
     setStatus('New graph created')
@@ -1396,9 +1465,9 @@ Rules:
     try {
       const newId = graphId ?? crypto.randomUUID()
       const graph = serializeGridToGraph(
-        gridNodes, rowCount, COLUMNS.length, newId, characterId, narratorContext || undefined
+        gridNodes, rowCount, COLUMNS.length, newId, characterId, narratorContext || undefined, theme ?? undefined
       )
-      const flowJson = JSON.stringify({ gridNodes, rowCount, narratorContext })
+      const flowJson = JSON.stringify({ gridNodes, rowCount, narratorContext, theme })
       const result = await graphsApi.save({
         id: graphId,
         name: graphName,
@@ -1415,7 +1484,7 @@ Rules:
       setStatus(`Error: ${err instanceof Error ? err.message : String(err)}`)
       return undefined
     }
-  }, [gridNodes, rowCount, graphId, graphName, characterId, narratorContext])
+  }, [gridNodes, rowCount, graphId, graphName, characterId, narratorContext, theme])
 
   // ── Open list ──────────────────────────────────────────────────────────────
 
@@ -1446,12 +1515,14 @@ Rules:
           nodes = flow.gridNodes ?? []
           rows  = flow.rowCount ?? 3
           setNarratorContext(flow.narratorContext ?? '')
+          setTheme(flow.theme ?? null)
         } else if (flow.nodes !== undefined) {
           // Legacy React Flow format
           const graph = JSON.parse(record.graphJson) as Graph
           const result = deserializeGraphToGrid(graph)
           nodes = result.nodes
           rows  = result.rowCount
+          setTheme(null)
           legacy = true
         }
       } catch {
@@ -1460,6 +1531,7 @@ Rules:
           const result = deserializeGraphToGrid(graph)
           nodes = result.nodes
           rows  = result.rowCount
+          setTheme(null)
           legacy = true
         } catch {
           setStatus('Error: could not parse saved graph')
@@ -1610,6 +1682,13 @@ Rules:
           ✨ AI
         </TopBtn>
 
+        <TopBtn
+          onClick={() => setShowTheme((v) => !v)}
+          color={theme ? '#0d9488' : '#6b7280'}
+        >
+          🎨 {theme ? theme.name : 'Theme'}
+        </TopBtn>
+
         {/* File menu */}
         <div ref={fileMenuRef} style={{ position: 'relative' }}>
           <TopBtn onClick={() => setShowFileMenu((v) => !v)} color="#6b7280">≡</TopBtn>
@@ -1707,6 +1786,95 @@ Rules:
               )}
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Theme panel */}
+      {showTheme && (
+        <div style={{ background: '#f0fdfa', borderBottom: '1px solid #99f6e4', flexShrink: 0, padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span style={{ fontSize: 10, fontWeight: 700, color: '#0d9488', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+              Encounter Theme
+            </span>
+            <input
+              value={theme?.name ?? ''}
+              onChange={(e) => setTheme(t => t ? { ...t, name: e.target.value } : { name: e.target.value, bg: '#f9fafb', surface: 'white', text: '#111827', textMuted: '#6b7280', accent: '#6366f1', accentSoft: '#eef2ff', border: '#e5e7eb', sceneBg: 'linear-gradient(135deg, #0f172a 0%, #1e1b4b 100%)', sceneText: 'white', fontBody: 'system-ui, sans-serif' })}
+              style={{ ...topInputStyle, width: 160, fontSize: 11 }}
+              placeholder="Theme name…"
+            />
+            <button
+              onClick={handleGenerateTheme}
+              disabled={genTheme}
+              style={{ background: genTheme ? '#d1d5db' : '#0d9488', color: 'white', border: 'none', borderRadius: 5, padding: '4px 10px', fontSize: 11, fontWeight: 600, cursor: genTheme ? 'not-allowed' : 'pointer' }}
+            >
+              {genTheme ? '…' : '✨ Generate from Context'}
+            </button>
+            {theme && (
+              <button
+                onClick={() => { setTheme(null); setIsDirty(true) }}
+                style={{ background: 'none', border: '1px solid #99f6e4', borderRadius: 5, padding: '4px 10px', fontSize: 11, color: '#0d9488', cursor: 'pointer' }}
+              >
+                Reset
+              </button>
+            )}
+          </div>
+          {theme && (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(130px, 1fr))', gap: 8 }}>
+              {(
+                [
+                  { key: 'bg',         label: 'Background',   type: 'text' },
+                  { key: 'surface',    label: 'Surface',      type: 'color' },
+                  { key: 'text',       label: 'Text',         type: 'color' },
+                  { key: 'textMuted',  label: 'Muted Text',   type: 'color' },
+                  { key: 'accent',     label: 'Accent',       type: 'color' },
+                  { key: 'accentSoft', label: 'Accent Soft',  type: 'color' },
+                  { key: 'border',     label: 'Border',       type: 'color' },
+                  { key: 'sceneBg',    label: 'Scene Bg',     type: 'text' },
+                  { key: 'sceneText',  label: 'Scene Text',   type: 'color' },
+                ] as Array<{ key: keyof EncounterTheme; label: string; type: 'color' | 'text' }>
+              ).map(({ key, label, type }) => (
+                <div key={key} style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  <label style={{ ...labelStyle, color: '#0d9488' }}>{label}</label>
+                  {type === 'color' ? (
+                    <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+                      <input
+                        type="color"
+                        value={theme[key] as string}
+                        onChange={(e) => { setTheme(t => t ? { ...t, [key]: e.target.value } : t); setIsDirty(true) }}
+                        style={{ width: 28, height: 24, border: 'none', padding: 0, cursor: 'pointer', borderRadius: 3 }}
+                      />
+                      <input
+                        value={theme[key] as string}
+                        onChange={(e) => { setTheme(t => t ? { ...t, [key]: e.target.value } : t); setIsDirty(true) }}
+                        style={{ ...topInputStyle, fontSize: 10, flex: 1, fontFamily: 'monospace' }}
+                      />
+                    </div>
+                  ) : (
+                    <input
+                      value={theme[key] as string}
+                      onChange={(e) => { setTheme(t => t ? { ...t, [key]: e.target.value } : t); setIsDirty(true) }}
+                      style={{ ...topInputStyle, fontSize: 10, fontFamily: 'monospace' }}
+                      placeholder="CSS value or gradient…"
+                    />
+                  )}
+                </div>
+              ))}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                <label style={{ ...labelStyle, color: '#0d9488' }}>Font Body</label>
+                <input
+                  value={theme.fontBody}
+                  onChange={(e) => { setTheme(t => t ? { ...t, fontBody: e.target.value } : t); setIsDirty(true) }}
+                  style={{ ...topInputStyle, fontSize: 10, fontFamily: 'monospace' }}
+                  placeholder="Georgia, serif"
+                />
+              </div>
+            </div>
+          )}
+          {!theme && (
+            <div style={{ fontSize: 12, color: '#0d9488', opacity: 0.7 }}>
+              No theme set — click "Generate from Context" to auto-create one, or enter a name above to start editing.
+            </div>
+          )}
         </div>
       )}
 

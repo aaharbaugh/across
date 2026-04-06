@@ -1,4 +1,4 @@
-import type { Graph, GraphNode, Wire } from '@shared/across/types'
+import type { EncounterTheme, Graph, GraphNode, Wire } from '@shared/across/types'
 import type { GridNode } from './StageGridEditor'
 
 // ─── Serialize grid → Graph ─────────────────────────────────────────────────────
@@ -9,7 +9,8 @@ export function serializeGridToGraph(
   colCount: number,
   graphId: string,
   characterId: string,
-  narratorContext?: string
+  narratorContext?: string,
+  theme?: EncounterTheme,
 ): Graph {
   // ── Semantic execution order within a turn row ────────────────────────────
   // Everything in a row is the same moment in time. The chain runs in this
@@ -262,6 +263,7 @@ export function serializeGridToGraph(
     startNodeId: 'grid-start',
     nodes: graphNodes,
     ...(narratorContext?.trim() ? { narratorContext: narratorContext.trim() } : {}),
+    ...(theme ? { theme } : {}),
   }
 }
 
