@@ -1,9 +1,14 @@
 [variables]
 NODE_VERSION = "22.14.0"
 CHATBOX_BUILD_PLATFORM = "web"
+ELECTRON_SKIP_BINARY_DOWNLOAD = "1"
+PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD = "1"
 
 [phases.install]
-cmds = ["npm install -g pnpm", "pnpm install --frozen-lockfile"]
+cmds = [
+  "npm install -g pnpm",
+  "pnpm install --frozen-lockfile --ignore-scripts"
+]
 
 [phases.build]
 cmds = ["pnpm run build:web"]
