@@ -62,6 +62,13 @@ async function initDB(db: Client) {
         updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
         UNIQUE(student_id, extension_id)
       )`,
+      `CREATE TABLE IF NOT EXISTS users (
+        id TEXT PRIMARY KEY,
+        username TEXT NOT NULL UNIQUE,
+        password_hash TEXT NOT NULL,
+        display_name TEXT NOT NULL DEFAULT '',
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      )`,
       `CREATE TABLE IF NOT EXISTS knowledge_base (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         name TEXT NOT NULL,

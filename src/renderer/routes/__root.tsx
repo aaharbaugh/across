@@ -42,6 +42,8 @@ import { ThemeProvider } from '@mui/material/styles'
 import { createRootRoute, Outlet, useLocation } from '@tanstack/react-router'
 import { useSetAtom } from 'jotai'
 import { useEffect, useMemo, useRef } from 'react'
+import { LoginScreen } from '@/components/auth/LoginScreen'
+import { useUserAuthStore } from '@/stores/userAuthStore'
 import SettingsModal, { navigateToSettings } from '@/modals/Settings'
 import { getOS } from '@/packages/navigator'
 import * as remote from '@/packages/remote'
@@ -497,6 +499,28 @@ export const Route = createRootRoute({
     const fontSize = useSettingsStore((state) => state.fontSize)
     const scale = fontSize / 14
     const mantineTheme = useMemo(() => creteMantineTheme(scale), [scale])
+
+    const { user, loading, restore } = useUserAuthStore()
+
+    useEffect(() => {
+      restore()
+    }, [])
+
+    if (loading) return null
+
+    if (!user) {
+      return (
+        <MantineProvider
+          theme={mantineTheme}
+          defaultColorScheme={_theme === Theme.Dark ? 'dark' : _theme === Theme.Light ? 'light' : 'auto'}
+        >
+          <ThemeProvider theme={theme}>
+            <CssBaseline />
+            <LoginScreen />
+          </ThemeProvider>
+        </MantineProvider>
+      )
+    }
 
     return (
       <MantineProvider
