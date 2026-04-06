@@ -94,6 +94,8 @@ export function useEncounterRunner(graphId: string) {
   const isSendingRef = useRef(false)
   // Set when the graph completes — sendMessage triggers continuation + next cycle instead of exploration
   const pendingCycleRestartRef = useRef<{ state: ExecutorState; stuck: boolean } | null>(null)
+  // AbortController for the background generateSuggestedReplies call — cancelled when student sends a message
+  const suggestionsAbortRef = useRef<AbortController | null>(null)
 
   // ─── Load graph ────────────────────────────────────────────────────────────
 
@@ -117,7 +119,11 @@ export function useEncounterRunner(graphId: string) {
     }).catch((err) => {
       if (!cancelled) setError(String(err))
     })
-    return () => { cancelled = true }
+    return () => {
+      cancelled = true
+      suggestionsAbortRef.current?.abort()
+      suggestionsAbortRef.current = null
+    }
   }, [graphId])
 
   // ─── World generator ───────────────────────────────────────────────────────
@@ -1301,10 +1307,15 @@ export function useEncounterRunner(graphId: string) {
   // the student could say. Runs in the background — doesn't block anything.
 
   async function generateSuggestedReplies(scenePrompt: string) {
+    // Cancel any in-flight suggestion request before starting a new one
+    suggestionsAbortRef.current?.abort()
+    const abortController = new AbortController()
+    suggestionsAbortRef.current = abortController
+
     setSuggestedReplies([])
     let model: Awaited<ReturnType<typeof getModel_>> | null = null
     try { model = await getModel_() } catch { return }
-    if (!model) return
+    if (!model || abortController.signal.aborted) return
 
     const rubric = pendingRubricRef.current
     const rubricHint = rubric ? `\nThe student will be assessed on: ${rubric}` : ''
@@ -1322,8 +1333,9 @@ Return ONLY a JSON array of 3 strings, e.g. ["I think...", "Could it be...", "Th
     try {
       const result = await model.chat(
         [{ role: 'user', content: prompt }],
-        {}
+        { signal: abortController.signal }
       )
+      if (abortController.signal.aborted) return
       const raw = result.contentParts
         .filter((p) => p.type === 'text')
         .map((p) => ('text' in p ? p.text : ''))
@@ -1335,7 +1347,7 @@ Return ONLY a JSON array of 3 strings, e.g. ["I think...", "Could it be...", "Th
         setSuggestedReplies(parsed.slice(0, 3))
       }
     } catch {
-      // suggestions are optional — silently ignore errors
+      // suggestions are optional — silently ignore errors (including AbortError)
     }
   }
 
@@ -1344,6 +1356,10 @@ Return ONLY a JSON array of 3 strings, e.g. ["I think...", "Could it be...", "Th
       if (!graph || !execState || status !== 'awaiting_input') return
       if (isSendingRef.current) return
       isSendingRef.current = true
+
+      // Cancel any in-flight suggested-replies request so it doesn't compete with this call
+      suggestionsAbortRef.current?.abort()
+      suggestionsAbortRef.current = null
 
       setSuggestedReplies([])
 
@@ -1462,6 +1478,9 @@ Return ONLY a JSON array of 3 strings, e.g. ["I think...", "Could it be...", "Th
     async (variableName: string, value: string, label: string) => {
       if (!graph || !execState || status !== 'awaiting_input') return
 
+      // Cancel any in-flight suggested-replies request
+      suggestionsAbortRef.current?.abort()
+      suggestionsAbortRef.current = null
       setSuggestedReplies([])
 
       const studentName2 = settingsStore.getState().acrossStudentProfile?.name ?? 'You'

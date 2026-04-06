@@ -1152,7 +1152,7 @@ export function GraphEditorPage() {
   // ── AI graph generator ─────────────────────────────────────────────────────
 
   const handleGenerate = useCallback(async () => {
-    if (!genPrompt.trim() || generating) return
+    if (!genPrompt.trim() || generating || genTheme) return
     setGenerating(true)
     setStatus('Thinking…')
 
@@ -1270,15 +1270,24 @@ Rules:
 - Omit passRow/failRow to use sequential (next populated turn) routing
 - World/Character cards should span across the turns where they are active`
 
-      const existing = gridNodes.map(({ id, type, row, col, rowSpan, data, passRow, failRow }) =>
-        ({ id, type, row, col, rowSpan, data, ...(passRow !== undefined ? { passRow } : {}), ...(failRow !== undefined ? { failRow } : {}) })
-      )
+      const existing = gridNodes.map(({ id, type, row, col, rowSpan, data, passRow, failRow }) => {
+        // Strip imageData (base64 DALL-E images can be 300-500 KB = hundreds of thousands of tokens).
+        // The model only needs to know the prompt, not the generated pixel data.
+        const strippedData = type === 'image'
+          ? { ...data, imageData: data.imageData ? '[generated]' : '' }
+          : data
+        return { id, type, row, col, rowSpan, data: strippedData, ...(passRow !== undefined ? { passRow } : {}), ...(failRow !== undefined ? { failRow } : {}) }
+      })
       const hasContent = existing.length > 0
 
-      const historyMessages = genHistory.flatMap((h) => [
-        { role: 'user' as const, content: h.prompt },
-        { role: 'assistant' as const, content: h.result },
-      ])
+      // Include only the last 2 user prompts for conversational context.
+      // The full assistant JSON is NOT included — the current grid state already
+      // reflects all previous generations, so re-sending it doubles the token count
+      // and triggers 429 TPM limits on subsequent generations.
+      const historyMessages = genHistory.slice(-2).map((h) => ({
+        role: 'user' as const,
+        content: `Previous request: ${h.prompt}`,
+      }))
 
       const userMessage = [
         hasContent
@@ -1312,22 +1321,39 @@ Rules:
         }>
       }
 
+      // Index existing image nodes by id so we can restore their generated images below
+      const existingImageDataById = new Map(
+        gridNodes
+          .filter(n => n.type === 'image' && (n.data.imageData as string))
+          .map(n => [n.id, n.data.imageData as string])
+      )
+
       // Validate column types — drop nodes that don't fit their column
       const validated: GridNode[] = parsed.nodes
         .filter(n => {
           const col = COLUMNS[n.col]
           return col && col.types.includes(n.type)
         })
-        .map(n => ({
-          id: n.id,
-          type: n.type,
-          row: n.row,
-          col: n.col,
-          rowSpan: Math.max(1, n.rowSpan ?? 1),
-          data: { ...defaultGridNodeData(n.type), ...n.data },
-          ...(n.passRow !== undefined ? { passRow: n.passRow } : {}),
-          ...(n.failRow !== undefined ? { failRow: n.failRow } : {}),
-        }))
+        .map(n => {
+          const base = { ...defaultGridNodeData(n.type), ...n.data }
+          // Restore existing imageData for nodes that kept the same id (model response
+          // comes back with imageData: "" because we stripped the base64 from context)
+          if (n.type === 'image') {
+            const existing = existingImageDataById.get(n.id)
+            if (existing) base.imageData = existing
+            else delete base.imageData  // let auto-gen pick it up below
+          }
+          return {
+            id: n.id,
+            type: n.type,
+            row: n.row,
+            col: n.col,
+            rowSpan: Math.max(1, n.rowSpan ?? 1),
+            data: base,
+            ...(n.passRow !== undefined ? { passRow: n.passRow } : {}),
+            ...(n.failRow !== undefined ? { failRow: n.failRow } : {}),
+          }
+        })
 
       const newRowCount = Math.max(3, ...validated.map(n => n.row + n.rowSpan))
 
@@ -1363,15 +1389,20 @@ Rules:
         if (genHistoryRef.current) genHistoryRef.current.scrollTop = genHistoryRef.current.scrollHeight
       }, 50)
     } catch (err) {
-      setStatus(`Error: ${err instanceof Error ? err.message : String(err)}`)
+      // Include response body if available (ApiError.responseBody has the OpenAI error detail)
+      const msg = err instanceof Error ? err.message : String(err)
+      const body = (err as { responseBody?: string }).responseBody
+      const detail = body ? (() => { try { return (JSON.parse(body) as { error?: { message?: string } }).error?.message } catch { return body.slice(0, 200) } })() : null
+      setStatus(`Error: ${msg}${detail ? ` — ${detail}` : ''}`)
     } finally {
       setGenerating(false)
     }
-  }, [genPrompt, generating, genHistory, gridNodes, rowCount])
+  }, [genPrompt, generating, genTheme, genHistory, gridNodes, rowCount])
 
   // ── Theme generator ────────────────────────────────────────────────────────
 
   const handleGenerateTheme = useCallback(async () => {
+    if (genTheme || generating) return
     setGenTheme(true)
     try {
       const globalSettings = settingsStore.getState().getSettings()
@@ -1421,15 +1452,36 @@ Design rules:
       const raw = result.contentParts.filter(p => p.type === 'text').map(p => ('text' in p ? p.text : '')).join('').trim()
       const stripped = raw.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim()
       const parsed = JSON.parse(stripped) as EncounterTheme
-      setTheme(parsed)
+      // Validate text contrast against surface — AI sometimes generates dark-on-dark.
+      // Relative luminance: L = 0.2126R + 0.7152G + 0.0722B (sRGB linearised)
+      const hexLum = (hex: string) => {
+        const h = hex.replace('#', '')
+        if (h.length !== 6) return 0.5
+        const c = [0, 2, 4].map(i => { const v = parseInt(h.slice(i, i + 2), 16) / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4 })
+        return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+      }
+      const contrastRatio = (l1: number, l2: number) => (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)
+      const fixed = { ...parsed }
+      if (parsed.surface?.startsWith('#') && parsed.text?.startsWith('#')) {
+        const surfLum = hexLum(parsed.surface)
+        const textLum = hexLum(parsed.text)
+        if (contrastRatio(surfLum, textLum) < 4.5) {
+          fixed.text = surfLum > 0.179 ? '#111827' : '#f0f0f0'
+          fixed.textMuted = surfLum > 0.179 ? '#4b5563' : '#a0aec0'
+        }
+      }
+      setTheme(fixed)
       setIsDirty(true)
-      setStatus(`Theme "${parsed.name}" generated`)
+      setStatus(`Theme "${fixed.name}" generated`)
     } catch (err) {
-      setStatus(`Theme error: ${err instanceof Error ? err.message : String(err)}`)
+      const msg = err instanceof Error ? err.message : String(err)
+      const body = (err as { responseBody?: string }).responseBody
+      const detail = body ? (() => { try { return (JSON.parse(body) as { error?: { message?: string } }).error?.message } catch { return body.slice(0, 200) } })() : null
+      setStatus(`Theme error: ${msg}${detail ? ` — ${detail}` : ''}`)
     } finally {
       setGenTheme(false)
     }
-  }, [graphName, narratorContext, gridNodes])
+  }, [graphName, narratorContext, gridNodes, generating])
 
   // ── Grid change handler ────────────────────────────────────────────────────
 
@@ -1778,7 +1830,7 @@ Design rules:
               rows={2}
             />
             <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-              <TopBtn onClick={handleGenerate} color="#8b5cf6" disabled={generating || !genPrompt.trim()}>
+              <TopBtn onClick={handleGenerate} color="#8b5cf6" disabled={generating || genTheme || !genPrompt.trim()}>
                 {generating ? '…' : '⌘↵ Generate'}
               </TopBtn>
               {genHistory.length > 0 && (
@@ -1804,8 +1856,8 @@ Design rules:
             />
             <button
               onClick={handleGenerateTheme}
-              disabled={genTheme}
-              style={{ background: genTheme ? '#d1d5db' : '#0d9488', color: 'white', border: 'none', borderRadius: 5, padding: '4px 10px', fontSize: 11, fontWeight: 600, cursor: genTheme ? 'not-allowed' : 'pointer' }}
+              disabled={genTheme || generating}
+              style={{ background: (genTheme || generating) ? '#d1d5db' : '#0d9488', color: 'white', border: 'none', borderRadius: 5, padding: '4px 10px', fontSize: 11, fontWeight: 600, cursor: (genTheme || generating) ? 'not-allowed' : 'pointer' }}
             >
               {genTheme ? '…' : '✨ Generate from Context'}
             </button>
