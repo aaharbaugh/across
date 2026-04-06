@@ -129,10 +129,13 @@ function applyResizeWithPush(nodes: GridNode[], nodeId: string, newRowSpan: numb
   return result
 }
 
-// Map clientX/Y to grid (row, col) — accounts for container scroll + padding
+// Map clientX/Y to grid (row, col) — accounts for container scroll + padding.
+// Reads actual rendered column widths from the CSS grid so fr-unit columns
+// hit-test correctly regardless of container width.
 function hitTest(
   clientX: number, clientY: number,
   containerEl: HTMLElement,
+  gridEl: HTMLElement | null,
   rowCount: number,
 ): { row: number; col: number } | null {
   const rect = containerEl.getBoundingClientRect()
@@ -145,11 +148,18 @@ function hitTest(
   const row = Math.floor(rowArea / (ROW_H + GAP))
   if (row < 0 || row >= rowCount) return null
 
-  // Horizontal: label col + gap, then each column
-  let xOff = ROW_LABEL_W + GAP
+  // Horizontal: read actual pixel widths from the computed grid template so
+  // fr-based columns are measured correctly.
+  const colWidths: number[] = gridEl
+    ? getComputedStyle(gridEl).gridTemplateColumns.split(' ').map(s => parseFloat(s))
+    : [ROW_LABEL_W, ...COLUMNS.map(c => c.width)]
+
+  // colWidths[0] = label column, colWidths[1..N] = content columns
+  let xOff = (colWidths[0] ?? ROW_LABEL_W) + GAP
   for (let c = 0; c < COLUMNS.length; c++) {
-    if (relX >= xOff && relX < xOff + COLUMNS[c].width) return { row, col: c }
-    xOff += COLUMNS[c].width + GAP
+    const w = colWidths[c + 1] ?? COLUMNS[c].width
+    if (relX >= xOff && relX < xOff + w) return { row, col: c }
+    xOff += w + GAP
   }
   return null
 }
@@ -496,6 +506,7 @@ function DragGhost({ node, x, y }: { node: GridNode; x: number; y: number }) {
 
 export function StageGridEditor({ nodes, rowCount, selectedId, onSelect, onChange }: StageGridEditorProps) {
   const containerRef = useRef<HTMLDivElement>(null)
+  const gridRef      = useRef<HTMLDivElement>(null)
 
   // Drag refs — never stale in window handlers
   const resizingRef = useRef<{ nodeId: string; startY: number; startRowSpan: number; cur: number } | null>(null)
@@ -533,7 +544,7 @@ export function StageGridEditor({ nodes, rowCount, selectedId, onSelect, onChang
       // ── Move ──────────────────────────────────────────────────────────────
       if (movingRef.current && containerRef.current) {
         setGhostPos({ x: e.clientX, y: e.clientY })
-        const hit = hitTest(e.clientX, e.clientY, containerRef.current, rowCountRef.current)
+        const hit = hitTest(e.clientX, e.clientY, containerRef.current, gridRef.current, rowCountRef.current)
         if (hit) {
           const id         = movingRef.current.nodeId
           const movingNode = nodesRef.current.find(n => n.id === id)
@@ -637,7 +648,7 @@ export function StageGridEditor({ nodes, rowCount, selectedId, onSelect, onChang
       onClick={() => onSelect(null)}
     >
       {/* ── CSS Grid ── */}
-      <div style={{ display: 'grid', gridTemplateColumns, gridTemplateRows, gap: GAP, minWidth: minGridWidth }}>
+      <div ref={gridRef} style={{ display: 'grid', gridTemplateColumns, gridTemplateRows, gap: GAP, minWidth: minGridWidth }}>
 
         {/* Top-left corner */}
         <div style={{ gridRow: 1, gridColumn: 1 }} />
