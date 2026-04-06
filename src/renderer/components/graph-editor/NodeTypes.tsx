@@ -6,27 +6,44 @@ import { DeclaredVarsContext } from './context'
 // ─── Color palette ─────────────────────────────────────────────────────────────
 
 export const NODE_COLORS: Record<string, string> = {
-  scene:     '#0ea5e9',  // sky blue — primary content node
-  gate:      '#ec4899',  // pink — waits for student input, evaluates pass condition
-  xp:        '#8b5cf6',  // violet — concept milestone
-  end:       '#ef4444',  // red
-  tool_call: '#f97316',  // orange — advanced
-  image:     '#14b8a6',  // teal — advanced
-  chess_game: '#7c3aed', // violet — interactive chess game
-  start:     '#22c55e',  // green — auto-placed
-  condition: '#eab308',  // yellow — legacy, not shown in toolbar
+  scene:        '#0ea5e9',  // sky blue — primary content node
+  gate:         '#ec4899',  // pink — waits for student input, evaluates pass condition
+  xp:           '#8b5cf6',  // violet — concept milestone
+  end:          '#ef4444',  // red
+  tool_call:    '#f97316',  // orange
+  image:        '#14b8a6',  // teal
+  chess_game:   '#7c3aed',  // violet — interactive chess game
+  simulation:   '#8b5cf6',  // violet — physics sim
+  start:        '#22c55e',  // green — auto-placed
+  location:     '#0d9488',  // teal
+  character:    '#6366f1',  // indigo
+  npc_dialogue: '#0ea5e9',  // sky
 }
 
 export const NODE_LABELS: Record<string, string> = {
-  scene:     'Scene',
-  gate:      'Gate',
-  xp:        'Concept',
-  end:       'End',
-  tool_call: 'Tool Call',
-  image:      'Image',
-  chess_game: 'Chess Game',
-  start:      'Start',
-  condition: 'Condition',
+  scene:        'Scene',
+  gate:         'Gate',
+  xp:           'Concept',
+  end:          'End',
+  tool_call:    'Tool Call',
+  image:        'Image',
+  chess_game:   'Chess Game',
+  simulation:   'Simulation',
+  start:        'Start',
+  location:     'Location',
+  character:    'Character',
+  npc_dialogue: 'NPC Dialogue',
+}
+
+const NODE_ICONS: Record<string, string> = {
+  scene:        '🎬',
+  xp:           '✦',
+  tool_call:    '⚙',
+  chess_game:   '♟',
+  simulation:   '⚗️',
+  location:     '📍',
+  character:    '👤',
+  npc_dialogue: '💬',
 }
 
 // ─── Shared wrapper ─────────────────────────────────────────────────────────────
@@ -64,7 +81,10 @@ function NodeWrapper({
         />
       )}
       <div style={{ background: color, color: 'white', padding: '4px 10px', borderRadius: '6px 6px 0 0', fontWeight: 700, fontSize: 10, letterSpacing: '0.05em', textTransform: 'uppercase', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        {NODE_LABELS[type] ?? type}
+        <span style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+          {NODE_ICONS[type] && <span style={{ fontSize: 12 }}>{NODE_ICONS[type]}</span>}
+          {NODE_LABELS[type] ?? type}
+        </span>
         {error && <span style={{ fontSize: 12, opacity: 0.9 }} title="Required field is empty">⚠</span>}
       </div>
       {children && (
@@ -131,17 +151,53 @@ function ScopeHint({ vars }: { vars: import('./context').DeclaredVariable[] }) {
 
 export function StartNode(_props: NodeProps) {
   return (
-    <NodeWrapper type="start" hasTarget={false}>
-      <FieldHint>Entry point — no incoming wires</FieldHint>
-    </NodeWrapper>
+    <div style={{
+      background: '#22c55e',
+      color: 'white',
+      borderRadius: 999,
+      padding: '10px 28px',
+      fontWeight: 700,
+      fontSize: 11,
+      letterSpacing: '0.08em',
+      textTransform: 'uppercase',
+      boxShadow: '0 2px 8px rgba(34,197,94,0.4)',
+      minWidth: 100,
+      textAlign: 'center',
+      position: 'relative',
+    }}>
+      ▶ START
+      <Handle
+        type="source"
+        position={Position.Bottom}
+        style={{ background: '#16a34a', width: 12, height: 12, bottom: -6, border: '2px solid white' }}
+      />
+    </div>
   )
 }
 
 export function EndNode(_props: NodeProps) {
   return (
-    <NodeWrapper type="end" hasSource={false}>
-      <FieldHint>Encounter complete</FieldHint>
-    </NodeWrapper>
+    <div style={{
+      background: 'white',
+      border: '3px solid #ef4444',
+      borderRadius: '50%',
+      width: 80,
+      height: 80,
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      flexDirection: 'column',
+      boxShadow: '0 0 0 3px rgba(239,68,68,0.2)',
+      position: 'relative',
+    }}>
+      <Handle
+        type="target"
+        position={Position.Top}
+        style={{ background: '#ef4444', width: 12, height: 12, top: -6, border: '2px solid white' }}
+      />
+      <div style={{ fontSize: 18, color: '#ef4444' }}>◼</div>
+      <div style={{ fontSize: 9, fontWeight: 700, color: '#ef4444', letterSpacing: '0.08em' }}>END</div>
+    </div>
   )
 }
 
@@ -366,27 +422,81 @@ export function GateNode({ id, data }: NodeProps) {
   const { updateNodeData } = useReactFlow()
   const vars = useContext(DeclaredVarsContext)
   const d = data as { passCondition?: string; rubric?: string; maxAttempts?: number; conceptTag?: string }
+  const color = '#ec4899'
+  const error = !d.rubric?.trim()
+
   return (
-    <NodeWrapper type="gate" error={!d.rubric?.trim()}>
-      <FieldLabel>Rubric</FieldLabel>
-      <FieldHint>What the student must demonstrate — evaluated blindly, never shown to the narrative AI.</FieldHint>
-      <textarea
-        className="nodrag nowheel"
-        style={{ ...textareaStyle, minHeight: 64 }}
-        placeholder="Student should identify the tactical motif by name and explain why it wins material."
-        value={d.rubric ?? ''}
-        onChange={(e) => updateNodeData(id, { rubric: e.target.value })}
-      />
-      <FieldLabel>Pass condition</FieldLabel>
-      <FieldHint>JS expression. Rubric injects: eval_confidence · eval_accuracy · eval_creativity · eval_reasoning</FieldHint>
-      <textarea className="nodrag nowheel" style={codeStyle} placeholder="variables.eval_accuracy > 0.7" value={d.passCondition ?? ''} onChange={(e) => updateNodeData(id, { passCondition: e.target.value })} />
-      <ScopeHint vars={vars} />
-      <FieldLabel>Concept tag <span style={{ fontWeight: 400, textTransform: 'none', letterSpacing: 0 }}>(optional)</span></FieldLabel>
-      <FieldHint>Mark this concept as demonstrated when the gate passes — no separate Concept node needed.</FieldHint>
-      <input className="nodrag" style={inputStyle} placeholder="e.g. fork tactics" value={d.conceptTag ?? ''} onChange={(e) => updateNodeData(id, { conceptTag: e.target.value })} />
-      <FieldLabel>Max attempts</FieldLabel>
-      <input className="nodrag" type="number" style={{ ...inputStyle, width: 80 }} value={d.maxAttempts ?? 3} min={1} onChange={(e) => updateNodeData(id, { maxAttempts: Number(e.target.value) })} />
-    </NodeWrapper>
+    <div style={{
+      background: 'white',
+      border: `2px solid ${error ? '#ef4444' : color}`,
+      borderRadius: 8,
+      minWidth: 260,
+      maxWidth: 320,
+      boxShadow: error ? '0 2px 10px rgba(239,68,68,0.25)' : '0 2px 10px rgba(236,72,153,0.2)',
+      fontFamily: 'system-ui, sans-serif',
+      fontSize: 12,
+      position: 'relative',
+    }}>
+      {/* Target handle top */}
+      <Handle type="target" position={Position.Top} style={{ background: color, width: 14, height: 14, top: -7, border: '2px solid white' }} />
+
+      {/* Pass handle right */}
+      <Handle id="pass" type="source" position={Position.Right} style={{ background: '#22c55e', width: 14, height: 14, right: -7, border: '2px solid white', top: '50%' }} />
+
+      {/* Fail handle left */}
+      <Handle id="fail" type="source" position={Position.Left} style={{ background: '#ef4444', width: 14, height: 14, left: -7, border: '2px solid white', top: '50%' }} />
+
+      {/* PASS badge — outside the node to the right of the handle */}
+      <div style={{
+        position: 'absolute', top: '50%', right: -66,
+        transform: 'translateY(-50%)',
+        background: '#22c55e', color: 'white',
+        fontSize: 9, fontWeight: 700, letterSpacing: '0.07em',
+        padding: '3px 7px', borderRadius: 4,
+        pointerEvents: 'none', whiteSpace: 'nowrap',
+        boxShadow: '0 1px 4px rgba(34,197,94,0.35)',
+      }}>PASS →</div>
+
+      {/* FAIL badge — outside the node to the left of the handle */}
+      <div style={{
+        position: 'absolute', top: '50%', left: -60,
+        transform: 'translateY(-50%)',
+        background: '#ef4444', color: 'white',
+        fontSize: 9, fontWeight: 700, letterSpacing: '0.07em',
+        padding: '3px 7px', borderRadius: 4,
+        pointerEvents: 'none', whiteSpace: 'nowrap',
+        boxShadow: '0 1px 4px rgba(239,68,68,0.35)',
+      }}>← FAIL</div>
+
+      {/* Header */}
+      <div style={{ background: color, color: 'white', padding: '4px 10px', borderRadius: '6px 6px 0 0', fontWeight: 700, fontSize: 10, letterSpacing: '0.05em', textTransform: 'uppercase', display: 'flex', alignItems: 'center', gap: 6 }}>
+        <span>◆</span>
+        <span>Gate</span>
+        {error && <span style={{ marginLeft: 'auto', fontSize: 12 }} title="Rubric required">⚠</span>}
+      </div>
+
+      {/* Body */}
+      <div style={{ padding: '8px 10px', display: 'flex', flexDirection: 'column', gap: 6 }}>
+        <FieldLabel>Rubric</FieldLabel>
+        <FieldHint>What the student must demonstrate — evaluated blindly, never shown to the narrative AI.</FieldHint>
+        <textarea
+          className="nodrag nowheel"
+          style={{ ...textareaStyle, minHeight: 64 }}
+          placeholder="Student should identify the tactical motif by name and explain why it wins material."
+          value={d.rubric ?? ''}
+          onChange={(e) => updateNodeData(id, { rubric: e.target.value })}
+        />
+        <FieldLabel>Pass condition</FieldLabel>
+        <FieldHint>JS expression. Rubric injects: eval_confidence · eval_accuracy · eval_creativity · eval_reasoning</FieldHint>
+        <textarea className="nodrag nowheel" style={codeStyle} placeholder="variables.eval_accuracy > 0.7" value={d.passCondition ?? ''} onChange={(e) => updateNodeData(id, { passCondition: e.target.value })} />
+        <ScopeHint vars={vars} />
+        <FieldLabel>Concept tag <span style={{ fontWeight: 400, textTransform: 'none', letterSpacing: 0 }}>(optional)</span></FieldLabel>
+        <FieldHint>Mark this concept as demonstrated when the gate passes — no separate Concept node needed.</FieldHint>
+        <input className="nodrag" style={inputStyle} placeholder="e.g. fork tactics" value={d.conceptTag ?? ''} onChange={(e) => updateNodeData(id, { conceptTag: e.target.value })} />
+        <FieldLabel>Max attempts</FieldLabel>
+        <input className="nodrag" type="number" style={{ ...inputStyle, width: 80 }} value={d.maxAttempts ?? 3} min={1} onChange={(e) => updateNodeData(id, { maxAttempts: Number(e.target.value) })} />
+      </div>
+    </div>
   )
 }
 
@@ -443,16 +553,159 @@ export function ChessGameNode({ id, data }: NodeProps) {
   )
 }
 
+export function LocationNode({ id, data }: NodeProps) {
+  const { updateNodeData } = useReactFlow()
+  const d = data as { name?: string; year?: string; atmosphere?: string }
+  return (
+    <NodeWrapper type="location" error={!d.name?.trim()}>
+      <FieldLabel>Location name</FieldLabel>
+      <input className="nodrag" style={inputStyle} placeholder="e.g. Reykjavík, Iceland" value={d.name ?? ''} onChange={(e) => updateNodeData(id, { name: e.target.value })} />
+      <FieldLabel>Year / time period</FieldLabel>
+      <input className="nodrag" style={inputStyle} placeholder="e.g. 1972" value={d.year ?? ''} onChange={(e) => updateNodeData(id, { year: e.target.value })} />
+      <FieldLabel>Atmosphere</FieldLabel>
+      <FieldHint>2-3 sensory details. These ground every scene in this location.</FieldHint>
+      <textarea className="nodrag nowheel" style={{ ...textareaStyle, minHeight: 54 }} placeholder="The hall smells of cigarettes and tension. A clock ticks above board 1." value={d.atmosphere ?? ''} onChange={(e) => updateNodeData(id, { atmosphere: e.target.value })} />
+    </NodeWrapper>
+  )
+}
+
+export function CharacterNode({ id, data }: NodeProps) {
+  const { updateNodeData } = useReactFlow()
+  const d = data as { name?: string; role?: string; voice?: string; agenda?: string; mood?: string }
+  return (
+    <NodeWrapper type="character" error={!d.name?.trim()}>
+      <FieldLabel>Name</FieldLabel>
+      <input className="nodrag" style={inputStyle} placeholder="e.g. Bobby Fischer" value={d.name ?? ''} onChange={(e) => updateNodeData(id, { name: e.target.value })} />
+      <FieldLabel>Role</FieldLabel>
+      <select className="nodrag" style={{ ...inputStyle, cursor: 'pointer' }} value={d.role ?? 'mentor'} onChange={(e) => updateNodeData(id, { role: e.target.value })}>
+        <option value="mentor">Mentor</option>
+        <option value="antagonist">Antagonist</option>
+        <option value="peer">Peer</option>
+        <option value="witness">Witness</option>
+      </select>
+      <FieldLabel>Voice / personality</FieldLabel>
+      <FieldHint>How they speak and think. Non-negotiable for Claude.</FieldHint>
+      <textarea className="nodrag nowheel" style={{ ...textareaStyle, minHeight: 54 }} placeholder="Blunt, arrogant, obsessive. Short declarative sentences. Never explains himself." value={d.voice ?? ''} onChange={(e) => updateNodeData(id, { voice: e.target.value })} />
+      <FieldLabel>Agenda <span style={{ fontWeight: 400, textTransform: 'none' }}>(optional)</span></FieldLabel>
+      <input className="nodrag" style={inputStyle} placeholder="What they want from this interaction" value={d.agenda ?? ''} onChange={(e) => updateNodeData(id, { agenda: e.target.value })} />
+      <FieldLabel>Current mood</FieldLabel>
+      <select className="nodrag" style={{ ...inputStyle, cursor: 'pointer' }} value={d.mood ?? 'neutral'} onChange={(e) => updateNodeData(id, { mood: e.target.value })}>
+        <option value="neutral">Neutral</option>
+        <option value="impatient">Impatient</option>
+        <option value="impressed">Impressed</option>
+        <option value="curious">Curious</option>
+        <option value="skeptical">Skeptical</option>
+      </select>
+    </NodeWrapper>
+  )
+}
+
+export function NPCDialogueNode({ id, data }: NodeProps) {
+  const { updateNodeData } = useReactFlow()
+  const d = data as { character?: string; style?: string; prompt?: string }
+  return (
+    <NodeWrapper type="npc_dialogue" error={!d.character?.trim() || !d.prompt?.trim()}>
+      <FieldLabel>Character</FieldLabel>
+      <input className="nodrag" style={inputStyle} placeholder="e.g. Bobby Fischer" value={d.character ?? ''} onChange={(e) => updateNodeData(id, { character: e.target.value })} />
+      <FieldLabel>Style</FieldLabel>
+      <select className="nodrag" style={{ ...inputStyle, cursor: 'pointer' }} value={d.style ?? 'socratic'} onChange={(e) => updateNodeData(id, { style: e.target.value })}>
+        <option value="socratic">Socratic — asks leading questions</option>
+        <option value="demonstration">Demonstration — shows, doesn't tell</option>
+        <option value="challenge">Challenge — directly confronts</option>
+        <option value="story">Story — shares a relevant anecdote</option>
+      </select>
+      <FieldLabel>What they convey</FieldLabel>
+      <FieldHint>The concept or insight the character embeds in dialogue. Not a script — Claude writes the actual words.</FieldHint>
+      <textarea className="nodrag nowheel" style={{ ...textareaStyle, minHeight: 64 }} placeholder="Fischer reveals that the knight on d5 is the soul of the position — not through explanation, but by pointing to what it controls." value={d.prompt ?? ''} onChange={(e) => updateNodeData(id, { prompt: e.target.value })} />
+    </NodeWrapper>
+  )
+}
+
+export function ForkNode(_props: NodeProps) {
+  return (
+    <div style={{
+      background: '#f59e0b',
+      color: 'white',
+      borderRadius: 8,
+      padding: '10px 24px',
+      fontWeight: 700,
+      fontSize: 11,
+      letterSpacing: '0.07em',
+      textTransform: 'uppercase',
+      boxShadow: '0 2px 10px rgba(245,158,11,0.45)',
+      minWidth: 130,
+      textAlign: 'center',
+      position: 'relative',
+    }}>
+      <Handle
+        type="target"
+        position={Position.Top}
+        style={{ background: '#d97706', width: 12, height: 12, top: -6, border: '2px solid white' }}
+      />
+      <div style={{ fontSize: 16, marginBottom: 2 }}>⋈</div>
+      <div>FORK</div>
+      <div style={{ fontSize: 9, fontWeight: 400, opacity: 0.85, marginTop: 2, letterSpacing: '0.04em', textTransform: 'none' }}>
+        all branches run
+      </div>
+      <Handle
+        type="source"
+        position={Position.Bottom}
+        style={{ background: '#d97706', width: 12, height: 12, bottom: -6, border: '2px solid white' }}
+      />
+    </div>
+  )
+}
+
+export function MergeNode(_props: NodeProps) {
+  return (
+    <div style={{
+      background: '#d97706',
+      color: 'white',
+      borderRadius: 8,
+      padding: '10px 24px',
+      fontWeight: 700,
+      fontSize: 11,
+      letterSpacing: '0.07em',
+      textTransform: 'uppercase',
+      boxShadow: '0 2px 10px rgba(217,119,6,0.45)',
+      minWidth: 130,
+      textAlign: 'center',
+      position: 'relative',
+    }}>
+      <Handle
+        type="target"
+        position={Position.Top}
+        style={{ background: '#b45309', width: 12, height: 12, top: -6, border: '2px solid white' }}
+      />
+      <div style={{ fontSize: 16, marginBottom: 2 }}>⋈</div>
+      <div>MERGE</div>
+      <div style={{ fontSize: 9, fontWeight: 400, opacity: 0.85, marginTop: 2, letterSpacing: '0.04em', textTransform: 'none' }}>
+        collects branches
+      </div>
+      <Handle
+        type="source"
+        position={Position.Bottom}
+        style={{ background: '#b45309', width: 12, height: 12, bottom: -6, border: '2px solid white' }}
+      />
+    </div>
+  )
+}
+
 // ─── nodeTypes map ──────────────────────────────────────────────────────────────
 
 export const nodeTypes = {
-  scene:     SceneNode,
-  tool_call: ToolCallNode,
-  condition: ConditionNode,
-  gate:      GateNode,
-  xp:        XPNode,
-  image:      ImageNode,
-  chess_game: ChessGameNode,
-  start:      StartNode,
-  end:       EndNode,
+  scene:       SceneNode,
+  tool_call:   ToolCallNode,
+  condition:   ConditionNode,
+  gate:        GateNode,
+  xp:          XPNode,
+  image:       ImageNode,
+  chess_game:  ChessGameNode,
+  start:       StartNode,
+  end:         EndNode,
+  location:    LocationNode,
+  character:   CharacterNode,
+  npc_dialogue: NPCDialogueNode,
+  fork:        ForkNode,
+  merge:       MergeNode,
 }

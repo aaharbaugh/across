@@ -17,7 +17,7 @@ export function serializeToGraph(
   for (const edge of edges) {
     const wires = wiresBySource.get(edge.source) ?? []
     const condition = (edge.data?.condition as string | undefined) || undefined
-    wires.push({ id: edge.id, targetNodeId: edge.target, condition })
+    wires.push({ id: edge.id, targetNodeId: edge.target, condition, sourceHandle: edge.sourceHandle ?? undefined })
     wiresBySource.set(edge.source, wires)
   }
 
@@ -78,7 +78,12 @@ export function serializeToGraph(
         }
         break
       case 'image':
-        graphNodes[node.id] = { ...base, type: 'image', imageKey: (d.imageKey as string) ?? '' }
+        graphNodes[node.id] = {
+          ...base,
+          type: 'image',
+          prompt: (d.prompt as string) ?? '',
+          ...(d.imageData ? { imageData: d.imageData as string } : {}),
+        }
         break
       case 'chess_game':
         graphNodes[node.id] = {
@@ -89,6 +94,41 @@ export function serializeToGraph(
           analyzeOnMove: (d.analyzeOnMove as boolean) ?? false,
           playerColor: (d.playerColor as 'w' | 'b') ?? 'w',
         }
+        break
+      case 'location':
+        graphNodes[node.id] = {
+          ...base,
+          type: 'location',
+          name: (d.name as string) ?? '',
+          year: (d.year as string) || undefined,
+          atmosphere: (d.atmosphere as string) ?? '',
+        }
+        break
+      case 'character':
+        graphNodes[node.id] = {
+          ...base,
+          type: 'character',
+          name: (d.name as string) ?? '',
+          role: ((d.role as string) ?? 'mentor') as 'mentor' | 'antagonist' | 'peer' | 'witness',
+          voice: (d.voice as string) ?? '',
+          agenda: (d.agenda as string) || undefined,
+          mood: (d.mood as string) || undefined,
+        }
+        break
+      case 'npc_dialogue':
+        graphNodes[node.id] = {
+          ...base,
+          type: 'npc_dialogue',
+          character: (d.character as string) ?? '',
+          style: ((d.style as string) ?? 'socratic') as 'socratic' | 'demonstration' | 'challenge' | 'story',
+          prompt: (d.prompt as string) ?? '',
+        }
+        break
+      case 'fork':
+        graphNodes[node.id] = { ...base, type: 'fork' }
+        break
+      case 'merge':
+        graphNodes[node.id] = { ...base, type: 'merge' }
         break
     }
   }
@@ -146,6 +186,12 @@ export function defaultNodeData(type: string): Record<string, unknown> {
       return { imageKey: '' }
     case 'chess_game':
       return { fen: '', caption: '', analyzeOnMove: false, playerColor: 'w' }
+    case 'location':
+      return { name: '', year: '', atmosphere: '' }
+    case 'character':
+      return { name: '', role: 'mentor', voice: '', agenda: '', mood: 'neutral' }
+    case 'npc_dialogue':
+      return { character: '', style: 'socratic', prompt: '' }
     default:
       return {}
   }
