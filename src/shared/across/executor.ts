@@ -1,9 +1,12 @@
 import type {
+  CharacterNode,
   ExecutorAction,
   ExecutorScope,
   ExecutorState,
   Graph,
   GraphNode,
+  LocationNode,
+  NPCDialogueNode,
   ResumePayload,
   StepResult,
   Wire,
@@ -79,12 +82,18 @@ function run(graph: Graph, state: ExecutorState, accumulated: ExecutorAction[]):
     }
 
     case 'scene': {
+      const sceneNode = node as import('./types').SceneNode
+      const locVars: Record<string, unknown> = {}
+      if (sceneNode.location)   locVars.location   = sceneNode.location
+      if (sceneNode.year)       locVars.year       = sceneNode.year
+      if (sceneNode.atmosphere) locVars.atmosphere = sceneNode.atmosphere
+      const mergedVars = { ...state.variables, ...locVars }
       const action: ExecutorAction = {
         type: 'generate_scene',
-        prompt: interpolate(node.prompt, state.variables),
+        prompt: interpolate(sceneNode.prompt, mergedVars),
         attempts: state.attempts,
       }
-      return done({ ...state, status: 'awaiting_input' }, [...accumulated, action])
+      return done({ ...state, variables: mergedVars, status: 'awaiting_input' }, [...accumulated, action])
     }
 
     case 'tool_call': {
@@ -103,6 +112,17 @@ function run(graph: Graph, state: ExecutorState, accumulated: ExecutorAction[]):
 
     case 'gate': {
       const passes = evaluateCondition(node.passCondition, toScope(state))
+
+      // Determine pass/fail wire sets: prefer sourceHandle-based routing,
+      // fall back to legacy convention (first wire = fail loop, second = pass forward)
+      const hasHandleRouting = node.wires.some((w) => w.sourceHandle === 'pass' || w.sourceHandle === 'fail')
+      const passWires = hasHandleRouting
+        ? node.wires.filter((w) => w.sourceHandle === 'pass')
+        : node.wires.slice(1)  // legacy: second wire = pass
+      const failWires = hasHandleRouting
+        ? node.wires.filter((w) => w.sourceHandle === 'fail')
+        : node.wires.slice(0, 1)  // legacy: first wire = fail
+
       if (passes) {
         const passActions: ExecutorAction[] = node.conceptTag
           ? [{ type: 'mark_concept', concept: node.conceptTag }]
@@ -110,7 +130,7 @@ function run(graph: Graph, state: ExecutorState, accumulated: ExecutorAction[]):
         const passState: ExecutorState = node.conceptTag
           ? { ...state, attempts: 0, conceptsLearned: [...state.conceptsLearned, node.conceptTag] }
           : { ...state, attempts: 0 }
-        const wire = resolveWire(node.wires, toScope(passState))
+        const wire = resolveWire(passWires.length > 0 ? passWires : node.wires, toScope(passState))
         if (!wire || wire === 'complete') return done({ ...passState, status: 'complete' }, [...accumulated, ...passActions, { type: 'complete' }])
         return run(graph, advance(passState, wire.targetNodeId), [...accumulated, ...passActions])
       }
@@ -122,7 +142,10 @@ function run(graph: Graph, state: ExecutorState, accumulated: ExecutorAction[]):
           [...accumulated, { type: 'stuck', attempts }]
         )
       }
-      const wire = resolveWire(node.wires, { ...toScope(state), attempts })
+      const wire = resolveWire(
+        failWires.length > 0 ? failWires : node.wires,
+        { ...toScope(state), attempts }
+      )
       if (!wire || wire === 'complete') return done({ ...state, attempts, status: 'stuck' }, [...accumulated, { type: 'stuck', attempts }])
       return run(graph, { ...state, attempts, currentNodeId: wire.targetNodeId, status: 'running' }, accumulated)
     }
@@ -139,7 +162,8 @@ function run(graph: Graph, state: ExecutorState, accumulated: ExecutorAction[]):
     }
 
     case 'image': {
-      const action: ExecutorAction = { type: 'show_image', imageKey: node.imageKey }
+      const imgNode = node as import('./types').ImageNode
+      const action: ExecutorAction = { type: 'show_image', prompt: imgNode.prompt, imageData: imgNode.imageData }
       const wire = resolveWire(node.wires, toScope(state))
       if (!wire || wire === 'complete') return done({ ...state, status: 'complete' }, [...accumulated, action, { type: 'complete' }])
       return run(graph, advance(state, wire.targetNodeId), [...accumulated, action])
@@ -156,6 +180,106 @@ function run(graph: Graph, state: ExecutorState, accumulated: ExecutorAction[]):
         playerColor: node.playerColor,
       }
       return done(state, [...accumulated, action])
+    }
+
+    case 'simulation': {
+      // Blocking node — pauses until the student submits simulation results.
+      // The encounter runner calls resume() with outputVars (landingX, success, etc.)
+      // when the student clicks Submit in the simulation panel.
+      const simNode = node as import('./types').SimulationNode
+      const action: ExecutorAction = {
+        type: 'show_simulation',
+        simType: simNode.simType,
+        simConfig: simNode.simConfig,
+      }
+      return done(state, [...accumulated, action])
+    }
+
+    case 'location': {
+      const locationNode = node as LocationNode
+      const locationCtx = {
+        location: locationNode.name,
+        ...(locationNode.year ? { year: locationNode.year } : {}),
+        atmosphere: locationNode.atmosphere,
+      }
+      const nextId = node.wires[0]?.targetNodeId
+      const newState: ExecutorState = {
+        ...state,
+        variables: { ...state.variables, ...locationCtx },
+      }
+      if (!nextId) return done({ ...newState, status: 'complete' }, [...accumulated, { type: 'complete' }])
+      return run(graph, { ...newState, currentNodeId: nextId, status: 'running' }, accumulated)
+    }
+
+    case 'character': {
+      const charNode = node as CharacterNode
+      const existingChars = (state.variables['characters'] as unknown[]) ?? []
+      const charEntry = { name: charNode.name, role: charNode.role, voice: charNode.voice, agenda: charNode.agenda, mood: charNode.mood }
+      const updatedChars = existingChars.some((c: unknown) => (c as { name: string }).name === charNode.name)
+        ? existingChars.map((c: unknown) => (c as { name: string }).name === charNode.name ? charEntry : c)
+        : [...existingChars, charEntry]
+      const nextId = node.wires[0]?.targetNodeId
+      const newState: ExecutorState = {
+        ...state,
+        variables: { ...state.variables, characters: updatedChars },
+      }
+      if (!nextId) return done({ ...newState, status: 'complete' }, [...accumulated, { type: 'complete' }])
+      return run(graph, { ...newState, currentNodeId: nextId, status: 'running' }, accumulated)
+    }
+
+    case 'fork': {
+      // Run ALL outgoing wires (not first-match). Each branch runs until it
+      // hits a Merge node (which stops itself) or completes. State changes
+      // (variables, conceptsLearned, xp) are merged across branches.
+      let currentState = { ...state }
+      const allActions: ExecutorAction[] = []
+      let mergeNodeId: string | null = null
+
+      for (const wire of node.wires) {
+        const { state: branchState, actions } = run(graph, advance(currentState, wire.targetNodeId), [])
+        allActions.push(...actions)
+        currentState = {
+          ...currentState,
+          variables: { ...currentState.variables, ...branchState.variables },
+          conceptsLearned: [...new Set([...currentState.conceptsLearned, ...branchState.conceptsLearned])],
+          xp: currentState.xp + Math.max(0, branchState.xp - state.xp),
+        }
+        if (graph.nodes[branchState.currentNodeId]?.type === 'merge') {
+          mergeNodeId = branchState.currentNodeId
+        }
+      }
+
+      if (mergeNodeId) {
+        // Jump past the Merge node to its first outgoing wire
+        const mergeNode = graph.nodes[mergeNodeId]
+        const nextWire = mergeNode?.wires[0]
+        if (nextWire) {
+          return run(graph, advance(currentState, nextWire.targetNodeId), [...accumulated, ...allActions])
+        }
+      }
+
+      return done(currentState, [...accumulated, ...allActions])
+    }
+
+    case 'merge': {
+      // Sync point for parallel branches — stop here so Fork can collect all results.
+      // The Fork handler resumes execution past this node after all branches complete.
+      return done(state, accumulated)
+    }
+
+    case 'npc_dialogue': {
+      // Auto-advancing — queues dialogue generation without blocking for student input.
+      // The content is rendered inline before the next scene or gate blocks.
+      const npcNode = node as NPCDialogueNode
+      const action = {
+        type: 'generate_npc_dialogue' as const,
+        character: npcNode.character,
+        style: npcNode.style,
+        prompt: interpolate(npcNode.prompt, state.variables),
+      }
+      const nextId = node.wires[0]?.targetNodeId
+      if (!nextId) return done({ ...state, status: 'complete' }, [...accumulated, action, { type: 'complete' }])
+      return run(graph, advance(state, nextId), [...accumulated, action])
     }
   }
 }

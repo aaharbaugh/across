@@ -13,7 +13,7 @@
  * start      - Entry point. Auto-advances.
  * end        - Encounter complete.
  */
-export type NodeType = 'scene' | 'tool_call' | 'condition' | 'gate' | 'xp' | 'image' | 'chess_game' | 'start' | 'end'
+export type NodeType = 'scene' | 'tool_call' | 'condition' | 'gate' | 'xp' | 'image' | 'chess_game' | 'simulation' | 'start' | 'end' | 'location' | 'character' | 'npc_dialogue' | 'fork' | 'merge'
 
 // ─── Wires ─────────────────────────────────────────────────────────────────────
 
@@ -26,6 +26,7 @@ export interface Wire {
   id: string
   targetNodeId: string
   condition?: string
+  sourceHandle?: string  // 'pass' | 'fail' | undefined
 }
 
 // ─── Nodes ─────────────────────────────────────────────────────────────────────
@@ -53,6 +54,10 @@ export interface SceneNode extends BaseNode {
   type: 'scene'
   /** Prompt describing the scene/challenge for Claude. Supports {{variable}} interpolation. */
   prompt: string
+  /** Optional location context — injected as variables before the prompt runs. */
+  location?: string
+  year?: string
+  atmosphere?: string
 }
 
 /** Invoke an MCP tool by name with args (may contain {{variable}} references). */
@@ -109,8 +114,26 @@ export interface XPNode extends BaseNode {
 
 export interface ImageNode extends BaseNode {
   type: 'image'
-  /** Key referencing a committed asset (e.g. 'fischer_portrait'). */
-  imageKey: string
+  /** Prompt used to generate the image at design time. */
+  prompt: string
+  /** Pre-generated image as a base64 data URL. Empty until generated in the editor. */
+  imageData?: string
+}
+
+/**
+ * Interactive physics/math simulation. Blocks until the student submits results.
+ * Config is generated at design time via Claude — stored as JSON in the node.
+ * On submit, outputVars (landingX, flightTime, maxHeight, success, etc.) are
+ * merged into ExecutorState.variables so gate conditions can reference them.
+ */
+export interface SimulationNode extends BaseNode {
+  type: 'simulation'
+  /** Which engine to run — only 'projectile' for now, more types planned. */
+  simType: 'projectile'
+  /** Natural-language description written by the teacher, used to generate simConfig. */
+  description: string
+  /** Generated JSON config — parameterises the simulation engine at encounter time. */
+  simConfig: Record<string, unknown>
 }
 
 export interface ChessGameNode extends BaseNode {
@@ -119,6 +142,47 @@ export interface ChessGameNode extends BaseNode {
   caption?: string
   analyzeOnMove?: boolean
   playerColor?: 'w' | 'b'
+}
+
+export interface LocationNode extends BaseNode {
+  type: 'location'
+  name: string
+  year?: string
+  atmosphere: string  // 2-3 sensory details
+}
+
+export interface CharacterNode extends BaseNode {
+  type: 'character'
+  name: string
+  role: 'mentor' | 'antagonist' | 'peer' | 'witness'
+  voice: string      // personality/speech style description
+  agenda?: string    // what they want from this scene
+  mood?: string      // current emotional state: 'neutral' | 'impatient' | 'impressed' | 'curious'
+}
+
+export interface NPCDialogueNode extends BaseNode {
+  type: 'npc_dialogue'
+  character: string   // name of the character speaking
+  style: 'socratic' | 'demonstration' | 'challenge' | 'story'
+  prompt: string      // what the character wants to convey or ask
+}
+
+/**
+ * Fork: fires ALL outgoing wires simultaneously (not first-match).
+ * Each branch runs until it hits a Merge node. Branches share state.
+ * Branches should contain only auto-advancing nodes (location, character, xp, image).
+ */
+export interface ForkNode extends BaseNode {
+  type: 'fork'
+}
+
+/**
+ * Merge: synchronisation point for parallel Fork branches.
+ * Stops branch execution so Fork can collect all branches, then
+ * continues execution along its single outgoing wire.
+ */
+export interface MergeNode extends BaseNode {
+  type: 'merge'
 }
 
 export type GraphNode =
@@ -131,11 +195,18 @@ export type GraphNode =
   | XPNode
   | ImageNode
   | ChessGameNode
+  | SimulationNode
+  | LocationNode
+  | CharacterNode
+  | NPCDialogueNode
+  | ForkNode
+  | MergeNode
 
 // ─── Graph ─────────────────────────────────────────────────────────────────────
 
 export interface Graph {
   id: string
+  name?: string
   characterId: string
   startNodeId: string
   nodes: Record<string, GraphNode>
@@ -180,9 +251,11 @@ export type ExecutorAction =
       attempts: number
     }
   | { type: 'invoke_tool'; toolName: string; args: Record<string, unknown> }
+  | { type: 'generate_npc_dialogue'; character: string; style: string; prompt: string }
   | { type: 'mark_concept'; concept: string }
-  | { type: 'show_image'; imageKey: string }
+  | { type: 'show_image'; prompt: string; imageData?: string }
   | { type: 'show_chess_game'; fen: string; caption?: string; analyzeOnMove?: boolean; playerColor?: 'w' | 'b' }
+  | { type: 'show_simulation'; simType: string; simConfig: Record<string, unknown> }
   | { type: 'complete' }
   | { type: 'stuck'; attempts: number }
 
@@ -233,7 +306,7 @@ export type BlockDefinition =
     }
   | {
       type: 'image'
-      imageKey: string
+      imageData?: string   // base64 data URL
       caption?: string
     }
   | {
@@ -304,4 +377,56 @@ export type BlockDefinition =
       analyzeOnMove?: boolean
       /** Which side the student plays ('w' | 'b') */
       playerColor?: 'w' | 'b'
+    }
+  | {
+      /**
+       * Declarative Three.js 3D scene — rendered by ThreeSceneRenderer.
+       * No code execution: scene is a JSON config interpreted by a pre-built renderer.
+       * Used for molecules (PDB/PubChem), earthquake globes, solar system, art gallery views.
+       */
+      type: 'three_scene'
+      scene: Record<string, unknown>
+      label?: string
+    }
+  | {
+      /** Astronomy planet data card with size comparison and stats. */
+      type: 'planet_card'
+      name: string
+      distanceAU: number
+      orbitalPeriodYears: number
+      diameterKm: number
+      moons: number
+      gravityRelative: number  // 1.0 = Earth surface gravity
+      sizeVsEarth: number      // diameterKm / Earth diameterKm
+      color: string            // representative planet color hex
+      description: string
+    }
+  | {
+      /** Side-by-side planet comparison card. */
+      type: 'planet_compare'
+      planet1: { name: string; distanceAU: number; orbitalPeriodYears: number; diameterKm: number; moons: number; gravityRelative: number; sizeVsEarth: number; color: string; description: string }
+      planet2: { name: string; distanceAU: number; orbitalPeriodYears: number; diameterKm: number; moons: number; gravityRelative: number; sizeVsEarth: number; color: string; description: string }
+      sizeFactor: number
+      gravityFactor: number
+      distanceFactor: number
+    }
+  | {
+      /** Math function plot rendered on a canvas. */
+      type: 'math_plot'
+      expression: string        // e.g. "sin(x)", "x^2 - 3*x + 2"
+      xMin: number
+      xMax: number
+      yMin?: number             // auto-scaled if omitted
+      yMax?: number
+      label?: string            // chart title
+      markX?: number[]          // x values to highlight with dots
+    }
+  | {
+      /** Museum artwork — floating image with expand-to-full option. */
+      type: 'artwork'
+      url: string
+      title?: string
+      artist?: string
+      year?: string
+      museum?: string
     }

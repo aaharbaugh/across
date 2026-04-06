@@ -93,7 +93,7 @@ const fischerGraph: Graph = {
       wires: [{ id: 'w-start', targetNodeId: 'portrait' }],
     },
     portrait: {
-      id: 'portrait', type: 'image', imageKey: 'fischer_reykjavik',
+      id: 'portrait', type: 'image', prompt: 'Fischer at Reykjavik 1972', imageData: '',
       wires: [{ id: 'w-portrait', targetNodeId: 'intro' }],
     },
     intro: {
@@ -229,13 +229,13 @@ describe('image node', () => {
     const graph: Graph = {
       id: 'img', characterId: 'test', startNodeId: 'img',
       nodes: {
-        img: { id: 'img', type: 'image', imageKey: 'scene_key', wires: [{ id: 'w', targetNodeId: 'end' }] },
+        img: { id: 'img', type: 'image', prompt: 'scene prompt', imageData: 'base64data', wires: [{ id: 'w', targetNodeId: 'end' }] },
         end: { id: 'end', type: 'end', wires: [] },
       },
     }
     const result = step(graph, stateAt('img'))
     expect(result.actions.map((a) => a.type)).toEqual(['show_image', 'complete'])
-    expect(result.actions[0]).toMatchObject({ imageKey: 'scene_key' })
+    expect(result.actions[0]).toMatchObject({ prompt: 'scene prompt', imageData: 'base64data' })
   })
 })
 
