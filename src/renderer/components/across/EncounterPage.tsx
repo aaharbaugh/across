@@ -99,6 +99,12 @@ export function EncounterPage({ graphId }: EncounterPageProps) {
   const setShowSidebar = useUIStore((s) => s.setShowSidebar)
   const [input, setInput] = useState('')
   const bottomRef = useRef<HTMLDivElement>(null)
+
+  // Hide suggested replies when the current scene already has a choice block
+  const lastAssistantMsg = [...messages].reverse().find(m => m.role === 'assistant')
+  const hasActiveChoiceBlock = lastAssistantMsg?.parts.some(
+    p => p.kind === 'block' && p.block.type === 'choice'
+  ) ?? false
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const hasAutoStarted = useRef(false)
 
@@ -473,8 +479,8 @@ export function EncounterPage({ graphId }: EncounterPageProps) {
           </div>
         )}
 
-        {/* Suggested replies — chips above the textarea, visible before the student types */}
-        {suggestedReplies.length > 0 && status === 'awaiting_input' && (
+        {/* Suggested replies — hidden when a choice block is already providing options */}
+        {suggestedReplies.length > 0 && status === 'awaiting_input' && !hasActiveChoiceBlock && (
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 8 }}>
             {suggestedReplies.map((reply, i) => (
               <button
