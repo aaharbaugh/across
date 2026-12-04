@@ -312,7 +312,7 @@
     "ofetch": "^1.0.1",
     "officeparser": "5.0.0",
     "react-chessboard": "^4.0.0",
-    "sanitize-filename": "^1.6.3",
+    "sanitize-filename": "^1.6.5",
     "stockfish": "^16.0.0",
     "three": "^0.183.2",
     "uuid": "^9.0.0"
